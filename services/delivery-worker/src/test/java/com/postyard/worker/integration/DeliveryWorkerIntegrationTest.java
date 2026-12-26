@@ -8,6 +8,7 @@ import com.postyard.worker.application.port.out.JobStreamPort;
 import com.postyard.worker.domain.model.ClaimedJobRecord;
 import com.postyard.worker.domain.model.DispatchJob;
 import com.postyard.worker.infrastructure.messaging.EmailWorkerLoop;
+import com.postyard.worker.infrastructure.messaging.WorkerMaintenanceScheduler;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -54,6 +55,8 @@ class DeliveryWorkerIntegrationTest {
 
     @MockitoBean
     private EmailWorkerLoop emailWorkerLoop;
+    @MockitoBean
+    private WorkerMaintenanceScheduler workerMaintenanceScheduler;
     @MockitoBean
     private EmailTransportPort emailTransportPort;
 
