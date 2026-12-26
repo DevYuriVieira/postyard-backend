@@ -9,11 +9,13 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.net.URI;
 import java.time.Instant;
@@ -84,6 +86,25 @@ public class GlobalExceptionHandler {
                 "The request conflicted with an existing unique constraint.",
                 request
         );
+    }
+
+    @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
+    public ProblemDetail handleOptimisticLock(ObjectOptimisticLockingFailureException ex, HttpServletRequest request) {
+        return buildProblem(
+                HttpStatus.CONFLICT,
+                "urn:postyard:error:optimistic-lock-conflict",
+                "Concurrent Modification Conflict",
+                "The message was updated concurrently by another operation; please retry.",
+                request
+        );
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ProblemDetail handleResponseStatus(ResponseStatusException ex, HttpServletRequest request) {
+        HttpStatus status = HttpStatus.resolve(ex.getStatusCode().value());
+        HttpStatus resolved = status != null ? status : HttpStatus.INTERNAL_SERVER_ERROR;
+        String detail = ex.getReason() != null ? ex.getReason() : resolved.getReasonPhrase();
+        return buildProblem(resolved, "urn:postyard:error:http-" + resolved.value(), resolved.getReasonPhrase(), detail, request);
     }
 
     @ExceptionHandler(Exception.class)
