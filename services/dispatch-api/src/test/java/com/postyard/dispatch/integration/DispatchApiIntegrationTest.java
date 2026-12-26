@@ -27,13 +27,16 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
@@ -82,7 +85,7 @@ class DispatchApiIntegrationTest {
     private ObjectMapper objectMapper;
 
     @Test
-    void shouldPersistIdempotentOutboxRelayToRedisAndApplyMonotonicOutcome() throws Exception {
+    void shouldPersistIdempotentOutboxRelayToRedisApplyOutcomesAndExposeClusterState() throws Exception {
         String idempotencyKey = "it-key-" + UUID.randomUUID();
         String body = """
                 {
@@ -116,8 +119,7 @@ class DispatchApiIntegrationTest {
         assertThat(objectMapper.readTree(duplicate.getResponse().getContentAsString()).get("id").asString())
                 .isEqualTo(messageId.toString());
 
-        int relayed = relayOutboxUseCase.relayPending(50);
-        assertThat(relayed).isEqualTo(1);
+        assertThat(relayOutboxUseCase.relayPending(50)).isEqualTo(1);
         assertThat(redisTemplate.opsForStream().size("postyard:stream:jobs")).isGreaterThanOrEqualTo(1L);
 
         DeliveryOutcomeEvent sentOutcome = new DeliveryOutcomeEvent(
@@ -135,7 +137,25 @@ class DispatchApiIntegrationTest {
         assertThat(detail.message().getStatus()).isEqualTo(MessageStatus.SENT);
         assertThat(detail.message().getWorkerId()).isEqualTo("worker-it-1");
         assertThat(detail.attempts()).hasSize(1);
-        assertThat(detail.attempts().get(0).attemptNumber()).isEqualTo(1);
+
+        Instant now = Instant.now();
+        redisTemplate.opsForHash().putAll("postyard:worker:worker-it-1", Map.of(
+                "hostname", "worker-it-1",
+                "startedAt", now.minusSeconds(30).toString(),
+                "lastBeatAt", now.toString(),
+                "processedCount", "1"
+        ));
+
+        mockMvc.perform(get("/api/workers"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workers[0].hostname").value("worker-it-1"))
+                .andExpect(jsonPath("$.metrics.sentCount").value(1));
+
+        mockMvc.perform(get("/api/messages").param("status", "SENT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(messageId.toString()));
+
+        assertThat(relayOutboxUseCase.purgePublishedOlderThan(Duration.ZERO)).isGreaterThanOrEqualTo(1);
     }
 
     private void pushOutcome(DeliveryOutcomeEvent outcome) {

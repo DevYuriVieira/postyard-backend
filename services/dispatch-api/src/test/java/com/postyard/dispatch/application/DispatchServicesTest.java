@@ -14,6 +14,7 @@ import com.postyard.dispatch.application.service.DeliveryOutcomeService;
 import com.postyard.dispatch.application.service.DispatchMessageService;
 import com.postyard.dispatch.application.service.OutboxRelayService;
 import com.postyard.dispatch.application.service.ReplayDeadLetterService;
+import com.postyard.dispatch.domain.exception.DuplicateIdempotencyKeyException;
 import com.postyard.dispatch.domain.model.DeliveryAttempt;
 import com.postyard.dispatch.domain.model.DeliveryOutcomeEvent;
 import com.postyard.dispatch.domain.model.DeliveryOutcomeType;
@@ -27,6 +28,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -174,5 +176,34 @@ class DispatchServicesTest {
         assertThat(replayed.getStatus()).isEqualTo(MessageStatus.QUEUED);
         verify(outboxRepository).save(any(OutboxEvent.class));
         verify(metrics).recordReplayed();
+    }
+
+    @Test
+    void shouldRecoverIdempotentlyWhenConcurrentInsertHitsUniqueKeyRace() {
+        Message winner = Message.createNew(
+                UUID.randomUUID(), "corr-win", "race-key", "a@b.com", "Hi", "Body", false, 3, NOW
+        );
+        when(messageRepository.findByIdempotencyKey("race-key"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(winner));
+        when(messageRepository.save(any(Message.class)))
+                .thenThrow(new DuplicateIdempotencyKeyException("race-key", new RuntimeException("unique violation")));
+
+        DispatchResult result = dispatchService.dispatch(
+                new DispatchMessageCommand("a@b.com", "Hi", "Body", false, "race-key", "corr-loser")
+        );
+
+        assertThat(result.deduplicated()).isTrue();
+        assertThat(result.message().getId()).isEqualTo(winner.getId());
+        verify(metrics).recordDeduplicated();
+    }
+
+    @Test
+    void shouldPurgePublishedOutboxEventsOlderThanRetention() {
+        when(outboxRepository.deletePublishedBefore(NOW.minus(Duration.ofHours(24)))).thenReturn(7);
+
+        int purged = outboxRelayService.purgePublishedOlderThan(Duration.ofHours(24));
+
+        assertThat(purged).isEqualTo(7);
     }
 }

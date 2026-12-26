@@ -61,13 +61,14 @@ class ProcessDispatchJobServiceTest {
     }
 
     @Test
-    void shouldDeliverEmailEmitSentAndAcknowledge() {
+    void shouldDeliverEmailMarkSentEmitOutcomeAndAcknowledge() {
         DispatchJob job = sampleJob(1, 3, false);
-        when(dedupePort.tryAcquire(job.messageId(), 1)).thenReturn(true);
+        when(dedupePort.isAlreadySent(job.messageId(), 1)).thenReturn(false);
 
         service.process(new ClaimedJobRecord("100-0", job));
 
         verify(emailTransport).send(job);
+        verify(dedupePort).markSent(job.messageId(), 1);
         verify(jobStreamPort).acknowledge("100-0");
         assertThat(statsTracker.processedCount()).isEqualTo(1L);
 
@@ -79,26 +80,31 @@ class ProcessDispatchJobServiceTest {
     }
 
     @Test
-    void shouldSkipDuplicateSmtpSendWhenDedupeLockAlreadyHeld() {
+    void shouldSkipDuplicateSmtpSendAndReemitSentWhenAlreadyDelivered() {
         DispatchJob job = sampleJob(1, 3, false);
-        when(dedupePort.tryAcquire(job.messageId(), 1)).thenReturn(false);
+        when(dedupePort.isAlreadySent(job.messageId(), 1)).thenReturn(true);
 
         service.process(new ClaimedJobRecord("101-0", job));
 
         verify(emailTransport, never()).send(any());
-        verify(outcomePublisher, never()).publish(any());
+        verify(dedupePort, never()).markSent(any(), eq(1));
         verify(jobStreamPort).acknowledge("101-0");
         assertThat(statsTracker.processedCount()).isZero();
+
+        ArgumentCaptor<DeliveryOutcome> captor = ArgumentCaptor.forClass(DeliveryOutcome.class);
+        verify(outcomePublisher, times(1)).publish(captor.capture());
+        assertThat(captor.getValue().outcomeType()).isEqualTo(DeliveryOutcomeType.SENT);
     }
 
     @Test
-    void shouldScheduleRetryWithFullJitterWhenAttemptsRemain() {
+    void shouldScheduleRetryWithFullJitterWithoutMarkingSentWhenAttemptsRemain() {
         DispatchJob job = sampleJob(1, 3, false);
-        when(dedupePort.tryAcquire(job.messageId(), 1)).thenReturn(true);
+        when(dedupePort.isAlreadySent(job.messageId(), 1)).thenReturn(false);
         doThrow(new IllegalStateException("SMTP 421 temporary error")).when(emailTransport).send(job);
 
         service.process(new ClaimedJobRecord("102-0", job));
 
+        verify(dedupePort, never()).markSent(any(), eq(1));
         verify(jobStreamPort).enqueueRetry(eq(job.nextAttempt()), eq(NOW.plusMillis(500)));
         verify(jobStreamPort, never()).publishToDeadLetter(any(), any(), any());
         verify(jobStreamPort).acknowledge("102-0");
@@ -112,11 +118,12 @@ class ProcessDispatchJobServiceTest {
     @Test
     void shouldRouteToDeadLetterWhenMaxAttemptsExhausted() {
         DispatchJob job = sampleJob(3, 3, true);
-        when(dedupePort.tryAcquire(job.messageId(), 3)).thenReturn(true);
+        when(dedupePort.isAlreadySent(job.messageId(), 3)).thenReturn(false);
 
         service.process(new ClaimedJobRecord("103-0", job));
 
         verify(emailTransport, never()).send(any());
+        verify(dedupePort, never()).markSent(any(), eq(3));
         verify(jobStreamPort).publishToDeadLetter(eq(job), eq("worker-01"), eq("Simulated SMTP delivery failure"));
         verify(jobStreamPort).acknowledge("103-0");
 
