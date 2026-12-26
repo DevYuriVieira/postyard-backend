@@ -5,11 +5,11 @@ Target stack: **Java 21**, **Spring Boot 4.2.1**, **Clean Architecture + ArchUni
 **Non-Negotiable Engineering Rules:** 100% English · Clean Code & Clean Architecture (ArchUnit enforced) · Max 500 LOC per file (CI enforced) · Minimal comments (critical invariants only) · Zero monolith / zero shared runtime JAR.
 
 ## Phase 1: `services/dispatch-api` Microservice
-- [ ] Bootstrap `services/dispatch-api/pom.xml` (`spring-boot-starter-parent` `4.2.1`, Java 21, `webmvc`, `data-jpa`, `data-redis`, `validation`, `flyway`, `actuator`, `micrometer-registry-prometheus`, `postgresql`, `springdoc-openapi`, `archunit-junit5`, `test`, `testcontainers`).
-- [ ] Create Flyway migration `V1__create_postyard_schema.sql` (`messages` with `version` + `correlation_id`, `delivery_attempts` with `UNIQUE(message_id, attempt_number)`, `outbox_events` with partial index on `published_at IS NULL`).
-- [ ] Implement pure `domain` models & monotonic state machine + `application` use cases/ports (`DispatchMessageService`, `OutboxRelayService`, `DeliveryOutcomeService`, `ReplayDeadLetterService`, `ClusterQueryService`).
-- [ ] Implement `infrastructure`: JPA adapters (`FOR UPDATE SKIP LOCKED` outbox query), Redis Stream `XADD` publisher + durable `XREADGROUP` outcome consumer, REST controllers with `CorrelationIdFilter` + RFC 9457 `ProblemDetail` `GlobalExceptionHandler` + `SseEventController` (`/api/events`), and JSON structured logging.
-- [ ] Add multi-stage non-root `services/dispatch-api/Dockerfile` compatible with `read_only: true` + `tmpfs: [/tmp]`.
+- [x] Bootstrap `services/dispatch-api/pom.xml` (`spring-boot-starter-parent` `4.2.1`, Java 21, `webmvc`, `data-jpa`, `data-redis`, `validation`, `flyway`, `actuator`, `micrometer-registry-prometheus`, `postgresql`, `springdoc-openapi`, `archunit-junit5`, `test`, `testcontainers`).
+- [x] Create Flyway migration `V1__create_postyard_schema.sql` (`messages` with `version` + `correlation_id`, `delivery_attempts` with `UNIQUE(message_id, attempt_number)`, `outbox_events` with partial index on `published_at IS NULL`).
+- [x] Implement pure `domain` models & monotonic state machine + `application` use cases/ports (`DispatchMessageService`, `OutboxRelayService`, `DeliveryOutcomeService`, `ReplayDeadLetterService`, `ClusterQueryService`).
+- [x] Implement `infrastructure`: JPA adapters (`FOR UPDATE SKIP LOCKED` outbox query), Redis Stream `XADD` publisher + durable `XREADGROUP` outcome consumer, REST controllers with `CorrelationIdFilter` + RFC 9457 `ProblemDetail` `GlobalExceptionHandler` + `SseEventController` (`/api/events`), and JSON structured logging.
+- [x] Add multi-stage non-root `services/dispatch-api/Dockerfile` compatible with `read_only: true` + `tmpfs: [/tmp]`.
 
 ## Phase 2: `services/delivery-worker` Microservice
 - [ ] Bootstrap `services/delivery-worker/pom.xml` (`spring-boot-starter-parent` `4.2.1`, Java 21, `data-redis`, `mail`, `archunit-junit5`, `test` — zero JPA/PostgreSQL/Web dependencies, `web-application-type: none`).
