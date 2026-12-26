@@ -1,4 +1,4 @@
-# Postyard Backend - Staff Implementation Plan
+# Postyard Backend - Implementation Plan
 
 Target stack: **Java 21**, **Spring Boot 4.2.1**, **Clean Architecture + ArchUnit**, **2 Independent Microservices** (`dispatch-api` + `delivery-worker`), **PostgreSQL 17**, **Redis 7 Streams**, **Mailpit**, **Docker Compose V2**.
 
@@ -17,7 +17,7 @@ Target stack: **Java 21**, **Spring Boot 4.2.1**, **Clean Architecture + ArchUni
 - [x] Implement `infrastructure`: Redis Stream `XREADGROUP` / `XACK` consumer loop with graceful `SIGTERM` drain (`@PreDestroy`), `XAUTOCLAIM` orphan reclaimer (`30s` idle), Redis `SET NX EX 300` consumer dedupe guard, `ZSET` retry promoter, `XADD` outcome & DLQ publisher, container `HOSTNAME` heartbeat, JSON MDC logs (`correlationId`), and `JavaMailSender` SMTP adapter with deterministic `Message-ID` targeting Mailpit `:1025`.
 - [x] Add multi-stage non-root `services/delivery-worker/Dockerfile` compatible with `read_only: true` + `tmpfs: [/tmp]`.
 
-## Phase 3: Staff Verification, ArchUnit, Chaos Proof & CI
+## Phase 3: Verification, ArchUnit, Chaos Proof & CI
 - [x] Add **ArchUnit** fitness tests in both services verifying `domain` and `application` have zero framework imports.
 - [x] Write JUnit 5 unit tests (monotonic transitions, Full-Jitter bounds, idempotent replay, consumer dedupe) + JSON contract tests + Testcontainers integration tests (PostgreSQL 17 + Redis 7).
 - [x] Add reproducible chaos verification script (`scripts/verify-chaos.sh`): start `--scale delivery-worker=3`, dispatch 30-email batch, run `docker kill` on one active worker mid-flight, verify `XAUTOCLAIM` recovers every orphan job and 30/30 emails land in Mailpit with zero loss.

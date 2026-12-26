@@ -86,7 +86,7 @@ class DispatchApiIntegrationTest {
         String idempotencyKey = "it-key-" + UUID.randomUUID();
         String body = """
                 {
-                  "recipient": "staff@postyard.local",
+                  "recipient": "ops@postyard.local",
                   "subject": "Integration Proof",
                   "body": "Testing PostgreSQL 17 + Redis 7 Streams"
                 }

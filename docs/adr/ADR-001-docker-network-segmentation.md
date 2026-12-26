@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-25
-- **Context:** Inspired by Chapter 6 of the Cod3r Docker Course (3 isolated networks: `web`, `banco`, `fila`), modernized for Docker Compose V2 and Staff-grade runtime container hardening.
+- **Context:** Inspired by Chapter 6 of the Cod3r Docker Course (3 isolated networks: `web`, `banco`, `fila`), modernized for Docker Compose V2 and production-grade runtime container hardening.
 
 ## Decision
 
