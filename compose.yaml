@@ -1,0 +1,140 @@
+name: postyard
+
+networks:
+  edge_net:
+    name: postyard_edge_net
+    driver: bridge
+  db_net:
+    driver: bridge
+    internal: true
+  queue_net:
+    driver: bridge
+    internal: true
+
+volumes:
+  pg_data:
+  redis_data:
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-postyard}
+      POSTGRES_USER: ${POSTGRES_USER:-postyard}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postyard_secret}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - db_net
+    mem_limit: 512m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postyard} -d ${POSTGRES_DB:-postyard}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  queue:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - queue_net
+    mem_limit: 256m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:v1.22
+    restart: unless-stopped
+    ports:
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+    networks:
+      - queue_net
+    mem_limit: 128m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8025/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  dispatch-api:
+    build:
+      context: ./services/dispatch-api
+      dockerfile: Dockerfile
+    image: postyard-dispatch-api:local
+    container_name: postyard-dispatch-api
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1.0
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-postyard}
+      DB_USER: ${POSTGRES_USER:-postyard}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-postyard_secret}
+      REDIS_HOST: queue
+      REDIS_PORT: 6379
+    networks:
+      - edge_net
+      - db_net
+      - queue_net
+    depends_on:
+      db:
+        condition: service_healthy
+      queue:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 4s
+      retries: 10
+      start_period: 20s
+
+  delivery-worker:
+    build:
+      context: ./services/delivery-worker
+      dockerfile: Dockerfile
+    image: postyard-delivery-worker:local
+    restart: unless-stopped
+    stop_grace_period: 20s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 384m
+    cpus: 0.75
+    environment:
+      REDIS_HOST: queue
+      REDIS_PORT: 6379
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      WORKER_MAX_ATTEMPTS: ${WORKER_MAX_ATTEMPTS:-3}
+      WORKER_CLAIM_IDLE_MS: ${WORKER_CLAIM_IDLE_MS:-30000}
+    networks:
+      - queue_net
+    depends_on:
+      queue:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+      dispatch-api:
+        condition: service_healthy

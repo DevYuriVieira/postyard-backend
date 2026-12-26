@@ -1,0 +1,13 @@
+# Local development overrides (merged automatically by `docker compose up`)
+services:
+  db:
+    ports:
+      - "5432:5432"
+
+  queue:
+    ports:
+      - "6379:6379"
+
+  dispatch-api:
+    ports:
+      - "8080:8080"
