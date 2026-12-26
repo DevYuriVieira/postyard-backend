@@ -9,6 +9,11 @@ MAILPIT_URL="${MAILPIT_URL:-http://127.0.0.1:${MAILPIT_UI_PORT:-8025}}"
 TIMEOUT_SECONDS="${CHAOS_TIMEOUT_SECONDS:-90}"
 KEEP_UP="${1:-}"
 CORRELATION_ID="chaos-proof-$(date +%s)"
+if python3 --version >/dev/null 2>&1; then
+  PYTHON_BIN="python3"
+else
+  PYTHON_BIN="python"
+fi
 
 cleanup() {
   if [[ "$KEEP_UP" != "--keep-up" ]]; then
@@ -42,7 +47,7 @@ wait_for_url "${MAILPIT_URL}/readyz" "mailpit"
 echo "[chaos] Waiting for ${WORKER_SCALE} active delivery-worker heartbeats..."
 elapsed=0
 while (( elapsed < TIMEOUT_SECONDS )); do
-  active_workers=$(curl -fsS "${API_URL}/api/workers" | python3 -c "import json,sys; print(len(json.load(sys.stdin)['workers']))")
+  active_workers=$(curl -fsS "${API_URL}/api/workers" | "$PYTHON_BIN" -c "import json,sys; print(len(json.load(sys.stdin)['workers']))" | tr -d '\r')
   if (( active_workers >= WORKER_SCALE )); then
     break
   fi
@@ -51,6 +56,7 @@ while (( elapsed < TIMEOUT_SECONDS )); do
 done
 if (( active_workers < WORKER_SCALE )); then
   echo "[chaos] Expected ${WORKER_SCALE} workers, saw ${active_workers}" >&2
+  docker compose logs --tail=60 delivery-worker dispatch-api >&2 || true
   exit 1
 fi
 echo "[chaos] ${active_workers} worker replicas reporting live heartbeats."
@@ -81,9 +87,9 @@ dlq_count=0
 mailpit_count=0
 while (( elapsed < TIMEOUT_SECONDS )); do
   read -r sent_count dlq_count < <(
-    curl -fsS "${API_URL}/api/workers" | python3 -c "import json,sys; m=json.load(sys.stdin)['metrics']; print(m['sentCount'], m['deadLetterCount'])"
+    curl -fsS "${API_URL}/api/workers" | "$PYTHON_BIN" -c "import json,sys; m=json.load(sys.stdin)['metrics']; print(m['sentCount'], m['deadLetterCount'])" | tr -d '\r'
   )
-  mailpit_count=$(curl -fsS "${MAILPIT_URL}/api/v1/messages?limit=1" | python3 -c "import json,sys; print(json.load(sys.stdin).get('total', 0))")
+  mailpit_count=$(curl -fsS "${MAILPIT_URL}/api/v1/messages?limit=1" | "$PYTHON_BIN" -c "import json,sys; print(json.load(sys.stdin).get('total', 0))" | tr -d '\r')
   echo "[chaos] t=${elapsed}s | DB SENT=${sent_count}/${BATCH_SIZE} | DB DLQ=${dlq_count} | Mailpit=${mailpit_count}/${BATCH_SIZE}"
   if (( sent_count >= BATCH_SIZE && mailpit_count >= BATCH_SIZE )); then
     break
