@@ -1,0 +1,61 @@
+spring:
+  application:
+    name: delivery-worker
+  main:
+    web-application-type: none
+  threads:
+    virtual:
+      enabled: true
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 5s
+  mail:
+    host: ${SMTP_HOST:localhost}
+    port: ${SMTP_PORT:1025}
+    properties:
+      mail:
+        smtp:
+          auth: false
+          starttls:
+            enable: false
+          connectiontimeout: 5000
+          timeout: 5000
+          writetimeout: 5000
+
+logging:
+  structured:
+    format:
+      console: logstash
+  level:
+    com.postyard.worker: INFO
+
+postyard:
+  worker:
+    from-address: ${POSTYARD_FROM_ADDRESS:noreply@postyard.local}
+    default-max-attempts: ${WORKER_MAX_ATTEMPTS:3}
+    claim-idle-ms: ${WORKER_CLAIM_IDLE_MS:30000}
+    poll-block-ms: 1000
+    poll-batch-size: 10
+    reclaim-interval-ms: 5000
+    retry-promote-interval-ms: 1000
+    retry-promote-batch-size: 50
+    heartbeat-interval-ms: 3000
+    heartbeat-ttl-seconds: 10
+    dedupe-ttl-seconds: 300
+    drain-timeout-ms: 15000
+    retry-base-delay-ms: 1000
+    retry-max-delay-ms: 30000
+    streams:
+      jobs: postyard:stream:jobs
+      outcomes: postyard:stream:outcomes
+      dlq: postyard:stream:dlq
+    queues:
+      retry: postyard:queue:retry
+    groups:
+      workers: delivery-workers
+    dedupe-key-prefix: "postyard:dedupe:"
+    worker-key-prefix: "postyard:worker:"
