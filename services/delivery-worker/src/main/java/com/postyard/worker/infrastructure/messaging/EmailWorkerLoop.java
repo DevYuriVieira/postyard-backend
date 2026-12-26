@@ -52,7 +52,9 @@ public class EmailWorkerLoop implements SmartLifecycle {
             return;
         }
         stoppedLatch = new CountDownLatch(1);
-        Thread.ofVirtual()
+        // Non-daemon platform thread keeps the headless JVM alive (virtual threads are always daemon in Java 21).
+        Thread.ofPlatform()
+                .daemon(false)
                 .name("postyard-worker-loop")
                 .start(this::runLoop);
         log.info("Started delivery worker loop as {}", statsTracker.workerId());
