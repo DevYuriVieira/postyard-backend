@@ -29,9 +29,16 @@ public class RedisDeliveryDedupeAdapter implements DeliveryDedupePort {
     }
 
     @Override
-    public boolean tryAcquire(UUID messageId, int attemptNumber) {
-        String key = keyPrefix + messageId + ":" + attemptNumber;
-        Boolean acquired = redisTemplate.opsForValue().setIfAbsent(key, statsTracker.workerId(), ttl);
-        return Boolean.TRUE.equals(acquired);
+    public boolean isAlreadySent(UUID messageId, int attemptNumber) {
+        return Boolean.TRUE.equals(redisTemplate.hasKey(buildKey(messageId, attemptNumber)));
+    }
+
+    @Override
+    public void markSent(UUID messageId, int attemptNumber) {
+        redisTemplate.opsForValue().set(buildKey(messageId, attemptNumber), statsTracker.workerId(), ttl);
+    }
+
+    private String buildKey(UUID messageId, int attemptNumber) {
+        return keyPrefix + messageId + ":" + attemptNumber;
     }
 }

@@ -4,5 +4,7 @@ import java.util.UUID;
 
 public interface DeliveryDedupePort {
 
-    boolean tryAcquire(UUID messageId, int attemptNumber);
+    boolean isAlreadySent(UUID messageId, int attemptNumber);
+
+    void markSent(UUID messageId, int attemptNumber);
 }
