@@ -57,8 +57,11 @@ public class RedisOutcomeStreamConsumer {
         this.consumerName = "dispatch-api-" + (host != null && !host.isBlank() ? host : UUID.randomUUID());
     }
 
-    @Scheduled(fixedDelayString = "${postyard.dispatch.outcome-poll-interval-ms:200}")
-    public void pollOutcomes() {
+    @Scheduled(
+            fixedDelayString = "${postyard.dispatch.outcome-poll-interval-ms:200}",
+            initialDelayString = "${postyard.dispatch.outcome-initial-delay-ms:0}"
+    )
+    public synchronized void pollOutcomes() {
         if (!running.get()) {
             return;
         }

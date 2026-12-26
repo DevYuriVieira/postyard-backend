@@ -38,7 +38,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {
         "postyard.dispatch.outbox-poll-interval-ms=600000",
-        "postyard.dispatch.outcome-poll-interval-ms=600000"
+        "postyard.dispatch.outcome-poll-interval-ms=600000",
+        "postyard.dispatch.outcome-initial-delay-ms=600000"
 })
 @AutoConfigureMockMvc
 @Testcontainers(disabledWithoutDocker = true)
