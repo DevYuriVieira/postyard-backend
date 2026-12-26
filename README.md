@@ -1,6 +1,6 @@
 # Postyard Backend
 
-> **Staff-Grade Event-Driven Microservices Platform for Asynchronous Email Dispatch** built with **Java 21**, **Spring Boot 4.2.1**, **Clean Architecture**, **Transactional Outbox**, **Redis 7 Streams (`XAUTOCLAIM`)**, **PostgreSQL 17**, **Mailpit**, and **Docker Compose V2** across **3 isolated Docker networks**.
+> **Production-Grade Event-Driven Microservices Platform for Asynchronous Email Dispatch** built with **Java 21**, **Spring Boot 4.2.1**, **Clean Architecture**, **Transactional Outbox**, **Redis 7 Streams (`XAUTOCLAIM`)**, **PostgreSQL 17**, **Mailpit**, and **Docker Compose V2** across **3 isolated Docker networks**.
 
 Companion front-end repository: **[postyard-frontend](https://github.com/DevYuriVieira/postyard-frontend)** (Angular 22 100% TypeScript SFCs + Nginx Unprivileged Reverse Proxy).
 
@@ -19,7 +19,7 @@ Companion front-end repository: **[postyard-frontend](https://github.com/DevYuri
 
 Inspired by the capstone architecture (**Chapter 6: Multi-Container Email Sender with Scalable Workers**) from the classic **Curso de Docker** by **Cod3r** (*Juracy Filho & Leonardo Leitão*, v1.0, 2017).
 
-| Dimension | Original Cod3r Apostila (2017) | Postyard Staff Modernization (2026) |
+| Dimension | Original Cod3r Apostila (2017) | Postyard Modernization (2026) |
 | :--- | :--- | :--- |
 | **Architecture** | Python 3.6 scripts (`Bottle` + `worker.py`) | **2 Independent Microservices** (`dispatch-api` + `delivery-worker`) in **Java 21 + Spring Boot 4.2.1 (Clean Architecture + ArchUnit)** |
 | **Front-End & Edge** | Static HTML + `nginx:1.13` | **Angular 22 (100% TS SFCs · Zoneless Signals)** + **`nginx-unprivileged`** (Rate Limit, `X-Correlation-ID`, Zero-Buffer SSE) |

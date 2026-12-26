@@ -1,6 +1,6 @@
 # Postyard Backend - Architecture Specification
 
-## 1. Staff Engineering Principles & Constraints
+## 1. Engineering Principles & Constraints
 
 - **100% English:** Code, identifiers, schemas, HTTP contracts, logs, and documentation.
 - **Enforced Clean Architecture & Clean Code:** Pure `domain` <- `application` <- `infrastructure`. **ArchUnit** tests enforce zero Spring/JPA imports inside `domain` and `application`.

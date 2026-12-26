@@ -6,7 +6,7 @@
 
 ## Decision
 
-Keep **Redis 7 (AOF)** as the single lightweight messaging broker (avoiding Kafka/RabbitMQ operational bloat) and upgrade all delivery paths to **Staff-grade durability and idempotency invariants**:
+Keep **Redis 7 (AOF)** as the single lightweight messaging broker (avoiding Kafka/RabbitMQ operational bloat) and enforce **production-grade durability and idempotency invariants** across all delivery paths:
 
 1. **Zero Dual-Write via Transactional Outbox (`dispatch-api`):**
    - Persist `messages` and `outbox_events` in the same PostgreSQL ACID transaction. A lightweight poller using `FOR UPDATE SKIP LOCKED` publishes to `postyard:stream:jobs` (`XADD`) and marks `published_at`.
