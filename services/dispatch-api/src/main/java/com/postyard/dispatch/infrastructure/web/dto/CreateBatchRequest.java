@@ -24,6 +24,9 @@ public record CreateBatchRequest(
         @Max(value = 100, message = "count must not exceed 100")
         int count,
 
-        boolean simulateFailure
+        Boolean simulateFailure
 ) {
+    public boolean shouldSimulateFailure() {
+        return Boolean.TRUE.equals(simulateFailure);
+    }
 }

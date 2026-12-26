@@ -18,6 +18,9 @@ public record CreateMessageRequest(
         @Size(max = 10000, message = "body must not exceed 10000 characters")
         String body,
 
-        boolean simulateFailure
+        Boolean simulateFailure
 ) {
+    public boolean shouldSimulateFailure() {
+        return Boolean.TRUE.equals(simulateFailure);
+    }
 }

@@ -63,7 +63,7 @@ public class MessageController {
                 request.recipient(),
                 request.subject(),
                 request.body(),
-                request.simulateFailure(),
+                request.shouldSimulateFailure(),
                 idempotencyKey,
                 correlationId
         ));
@@ -88,7 +88,7 @@ public class MessageController {
                 request.subject(),
                 request.body(),
                 request.count(),
-                request.simulateFailure(),
+                request.shouldSimulateFailure(),
                 correlationId
         ));
         List<MessageResponse> items = messages.stream().map(MessageResponse::fromDomain).toList();
