@@ -1,0 +1,63 @@
+package com.postyard.dispatch.application.service;
+
+import com.postyard.dispatch.application.port.in.RelayOutboxUseCase;
+import com.postyard.dispatch.application.port.out.DispatchMetricsPort;
+import com.postyard.dispatch.application.port.out.JobStreamPublisherPort;
+import com.postyard.dispatch.application.port.out.OutboxRepositoryPort;
+import com.postyard.dispatch.application.port.out.TransactionPort;
+import com.postyard.dispatch.domain.model.OutboxEvent;
+
+import java.time.Clock;
+import java.util.List;
+import java.util.Objects;
+
+public final class OutboxRelayService implements RelayOutboxUseCase {
+
+    private final OutboxRepositoryPort outboxRepository;
+    private final JobStreamPublisherPort jobStreamPublisher;
+    private final DispatchMetricsPort metrics;
+    private final TransactionPort transactionPort;
+    private final Clock clock;
+
+    public OutboxRelayService(
+            OutboxRepositoryPort outboxRepository,
+            JobStreamPublisherPort jobStreamPublisher,
+            DispatchMetricsPort metrics,
+            TransactionPort transactionPort,
+            Clock clock
+    ) {
+        this.outboxRepository = Objects.requireNonNull(outboxRepository);
+        this.jobStreamPublisher = Objects.requireNonNull(jobStreamPublisher);
+        this.metrics = Objects.requireNonNull(metrics);
+        this.transactionPort = Objects.requireNonNull(transactionPort);
+        this.clock = Objects.requireNonNull(clock);
+    }
+
+    @Override
+    public int relayPending(int batchSize) {
+        int safeBatchSize = Math.max(1, batchSize);
+        int relayed = transactionPort.executeInTransaction(() -> {
+            List<OutboxEvent> batch = outboxRepository.claimUnpublishedBatch(safeBatchSize);
+            int publishedCount = 0;
+            for (OutboxEvent event : batch) {
+                try {
+                    jobStreamPublisher.publish(event);
+                    outboxRepository.markPublished(event.id(), clock.instant());
+                    publishedCount++;
+                } catch (RuntimeException ex) {
+                    if (publishedCount == 0) {
+                        throw ex;
+                    }
+                    // Commit events already pushed to Redis while leaving the failing row unpublished for retry.
+                    break;
+                }
+            }
+            return publishedCount;
+        });
+
+        if (relayed > 0) {
+            metrics.recordOutboxRelayed(relayed);
+        }
+        return relayed;
+    }
+}
