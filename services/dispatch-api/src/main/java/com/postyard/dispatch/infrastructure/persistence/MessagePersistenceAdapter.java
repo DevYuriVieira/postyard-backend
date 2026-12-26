@@ -2,9 +2,11 @@ package com.postyard.dispatch.infrastructure.persistence;
 
 import com.postyard.dispatch.application.port.in.QueryMessagesUseCase.MessagePage;
 import com.postyard.dispatch.application.port.out.MessageRepositoryPort;
+import com.postyard.dispatch.domain.exception.DuplicateIdempotencyKeyException;
 import com.postyard.dispatch.domain.model.DeliveryAttempt;
 import com.postyard.dispatch.domain.model.Message;
 import com.postyard.dispatch.domain.model.MessageStatus;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
@@ -31,8 +33,15 @@ public class MessagePersistenceAdapter implements MessageRepositoryPort {
 
     @Override
     public Message save(Message message) {
-        MessageJpaEntity saved = messageRepository.saveAndFlush(MessageJpaEntity.fromDomain(message));
-        return saved.toDomain();
+        try {
+            MessageJpaEntity saved = messageRepository.saveAndFlush(MessageJpaEntity.fromDomain(message));
+            return saved.toDomain();
+        } catch (DataIntegrityViolationException ex) {
+            if (message.getIdempotencyKey() != null) {
+                throw new DuplicateIdempotencyKeyException(message.getIdempotencyKey(), ex);
+            }
+            throw ex;
+        }
     }
 
     @Override

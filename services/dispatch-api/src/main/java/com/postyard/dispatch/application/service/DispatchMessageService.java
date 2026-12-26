@@ -9,6 +9,7 @@ import com.postyard.dispatch.application.port.out.MessageRepositoryPort;
 import com.postyard.dispatch.application.port.out.OutboxRepositoryPort;
 import com.postyard.dispatch.application.port.out.RealtimeStreamPort;
 import com.postyard.dispatch.application.port.out.TransactionPort;
+import com.postyard.dispatch.domain.exception.DuplicateIdempotencyKeyException;
 import com.postyard.dispatch.domain.exception.MessageNotFoundException;
 import com.postyard.dispatch.domain.model.DeliveryAttempt;
 import com.postyard.dispatch.domain.model.DispatchJobPayload;
@@ -64,36 +65,44 @@ public final class DispatchMessageService implements DispatchMessageUseCase, Dis
         String normalizedKey = normalizeKey(command.idempotencyKey());
         Instant now = clock.instant();
 
-        DispatchResult result = transactionPort.executeInTransaction(() -> {
-            if (normalizedKey != null) {
-                Optional<Message> existing = messageRepository.findByIdempotencyKey(normalizedKey);
-                if (existing.isPresent()) {
-                    return new DispatchResult(existing.get(), true);
+        DispatchResult result;
+        try {
+            result = transactionPort.executeInTransaction(() -> {
+                if (normalizedKey != null) {
+                    Optional<Message> existing = messageRepository.findByIdempotencyKey(normalizedKey);
+                    if (existing.isPresent()) {
+                        return new DispatchResult(existing.get(), true);
+                    }
                 }
-            }
 
-            Message message = Message.createNew(
-                    UUID.randomUUID(),
-                    command.correlationId(),
-                    normalizedKey,
-                    command.recipient().trim(),
-                    command.subject().trim(),
-                    command.body(),
-                    command.simulateFailure(),
-                    defaultMaxAttempts,
-                    now
-            );
-            Message saved = messageRepository.save(message);
-            String payloadJson = payloadSerializer.serialize(DispatchJobPayload.fromMessage(saved));
-            outboxRepository.save(OutboxEvent.pending(
-                    UUID.randomUUID(),
-                    saved.getId(),
-                    saved.getCorrelationId(),
-                    payloadJson,
-                    now
-            ));
-            return new DispatchResult(saved, false);
-        });
+                Message message = Message.createNew(
+                        UUID.randomUUID(),
+                        command.correlationId(),
+                        normalizedKey,
+                        command.recipient().trim(),
+                        command.subject().trim(),
+                        command.body(),
+                        command.simulateFailure(),
+                        defaultMaxAttempts,
+                        now
+                );
+                Message saved = messageRepository.save(message);
+                String payloadJson = payloadSerializer.serialize(DispatchJobPayload.fromMessage(saved));
+                outboxRepository.save(OutboxEvent.pending(
+                        UUID.randomUUID(),
+                        saved.getId(),
+                        saved.getCorrelationId(),
+                        payloadJson,
+                        now
+                ));
+                return new DispatchResult(saved, false);
+            });
+        } catch (DuplicateIdempotencyKeyException ex) {
+            // Concurrent request won the unique constraint race; return the winning message idempotently.
+            Message existing = messageRepository.findByIdempotencyKey(normalizedKey)
+                    .orElseThrow(() -> ex);
+            result = new DispatchResult(existing, true);
+        }
 
         if (result.deduplicated()) {
             metrics.recordDeduplicated();
