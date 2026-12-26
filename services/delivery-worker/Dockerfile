@@ -10,7 +10,7 @@ RUN mvn -B -q package -DskipTests
 FROM eclipse-temurin:21-jre-alpine AS runtime
 WORKDIR /app
 
-RUN addgroup -S postyard && adduser -S postyard -G postyard
+RUN apk upgrade --no-cache && addgroup -S postyard && adduser -S postyard -G postyard
 COPY --from=builder --chown=postyard:postyard /workspace/target/delivery-worker-*.jar /app/app.jar
 
 USER postyard
