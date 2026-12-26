@@ -7,9 +7,9 @@
 ## Decision
 
 1. **Three Explicit Networks (Strict Least-Privilege Topology):**
-   - `edge_net` (`name: postyard_edge_net`): shared bridge between `postyard-frontend` (Nginx reverse proxy) and `dispatch-api`.
+   - `edge_net` (`name: postyard_edge_net`): shared bridge between `postyard-frontend` (Nginx reverse proxy), `dispatch-api`, and `mailpit` Web UI (`:8025`).
    - `db_net` (`internal: true`): isolates `db` (PostgreSQL 17) **exclusively** for `dispatch-api`. `delivery-worker` is not attached to `db_net` and holds zero database credentials.
-   - `queue_net` (`internal: true`): connects `dispatch-api`, scaled `delivery-worker` replicas, `queue` (Redis 7), and `mailpit` SMTP.
+   - `queue_net` (`internal: true`): connects `dispatch-api`, scaled `delivery-worker` replicas, `queue` (Redis 7), and `mailpit` SMTP (`:1025`).
 2. **Zero Exposed Data Ports in Base `compose.yaml`:**
    - Neither PostgreSQL (`5432`) nor Redis (`6379`) publish host ports in `compose.yaml`; local developer bindings exist solely in `compose.override.yaml`.
 3. **Runtime Container Hardening:**

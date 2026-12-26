@@ -58,6 +58,7 @@ services:
       - "${MAILPIT_UI_PORT:-8025}:8025"
     networks:
       - queue_net
+      - edge_net
     mem_limit: 128m
     cpus: 0.5
     healthcheck:
