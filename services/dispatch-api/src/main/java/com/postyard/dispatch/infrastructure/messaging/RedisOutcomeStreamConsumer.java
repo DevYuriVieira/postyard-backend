@@ -16,6 +16,7 @@ import org.springframework.data.redis.connection.stream.ReadOffset;
 import org.springframework.data.redis.connection.stream.RecordId;
 import org.springframework.data.redis.connection.stream.StreamOffset;
 import org.springframework.data.redis.connection.stream.StreamReadOptions;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StreamOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -23,6 +24,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -81,7 +83,14 @@ public class RedisOutcomeStreamConsumer {
         String streamKey = properties.streams().outcomes();
         String groupName = properties.groups().api();
         try {
-            redisTemplate.opsForStream().createGroup(streamKey, ReadOffset.from("0-0"), groupName);
+            // Pass mkstream=true so initialization succeeds even on a fresh Redis instance before first XADD.
+            redisTemplate.execute((RedisCallback<String>) connection ->
+                    connection.streamCommands().xGroupCreate(
+                            streamKey.getBytes(StandardCharsets.UTF_8),
+                            groupName,
+                            ReadOffset.from("0-0"),
+                            true
+                    ));
         } catch (Exception ex) {
             String message = extractRootMessage(ex);
             if (!message.contains("BUSYGROUP")) {
@@ -91,6 +100,7 @@ public class RedisOutcomeStreamConsumer {
         groupInitialized.set(true);
     }
 
+    @SuppressWarnings("unchecked")
     private List<MapRecord<String, Object, Object>> readNewRecords() {
         StreamOperations<String, Object, Object> ops = redisTemplate.opsForStream();
         List<MapRecord<String, Object, Object>> records = ops.read(
