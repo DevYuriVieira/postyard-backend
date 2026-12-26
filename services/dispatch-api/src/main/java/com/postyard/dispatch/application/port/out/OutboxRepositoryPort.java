@@ -13,4 +13,6 @@ public interface OutboxRepositoryPort {
     List<OutboxEvent> claimUnpublishedBatch(int batchSize);
 
     void markPublished(UUID eventId, Instant publishedAt);
+
+    int deletePublishedBefore(Instant cutoff);
 }

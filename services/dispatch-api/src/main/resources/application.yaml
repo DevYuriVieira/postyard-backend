@@ -64,10 +64,13 @@ postyard:
     default-max-attempts: ${WORKER_MAX_ATTEMPTS:3}
     outbox-poll-interval-ms: 250
     outbox-batch-size: 50
+    outbox-retention-hours: 24
     outcome-poll-interval-ms: 200
     outcome-batch-size: 50
     outcome-claim-idle-ms: 30000
+    stream-max-len: 10000
     sse-timeout-ms: 3600000
+    max-sse-subscribers: 200
     streams:
       jobs: postyard:stream:jobs
       outcomes: postyard:stream:outcomes

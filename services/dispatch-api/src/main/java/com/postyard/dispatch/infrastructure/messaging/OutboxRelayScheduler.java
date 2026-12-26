@@ -7,6 +7,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
+
 @Component
 public class OutboxRelayScheduler {
 
@@ -29,6 +31,18 @@ public class OutboxRelayScheduler {
             }
         } catch (Exception ex) {
             log.warn("Outbox relay tick failed; unpublished rows remain queued for retry: {}", ex.getMessage());
+        }
+    }
+
+    @Scheduled(fixedDelay = 3600000L, initialDelay = 3600000L)
+    public void purgePublishedEvents() {
+        try {
+            int purged = relayOutboxUseCase.purgePublishedOlderThan(Duration.ofHours(properties.outboxRetentionHours()));
+            if (purged > 0) {
+                log.info("Purged {} published outbox event(s) older than {}h", purged, properties.outboxRetentionHours());
+            }
+        } catch (Exception ex) {
+            log.warn("Outbox retention purge failed: {}", ex.getMessage());
         }
     }
 }

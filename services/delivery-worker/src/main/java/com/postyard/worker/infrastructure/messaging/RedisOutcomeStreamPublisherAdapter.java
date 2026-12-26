@@ -3,6 +3,8 @@ package com.postyard.worker.infrastructure.messaging;
 import com.postyard.worker.application.port.out.OutcomeStreamPublisherPort;
 import com.postyard.worker.domain.model.DeliveryOutcome;
 import com.postyard.worker.infrastructure.config.WorkerProperties;
+import org.springframework.data.redis.connection.RedisStreamCommands.TrimOptions;
+import org.springframework.data.redis.connection.RedisStreamCommands.XAddOptions;
 import org.springframework.data.redis.connection.stream.StreamRecords;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
@@ -16,6 +18,7 @@ public class RedisOutcomeStreamPublisherAdapter implements OutcomeStreamPublishe
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final String outcomesStreamKey;
+    private final XAddOptions trimOptions;
 
     public RedisOutcomeStreamPublisherAdapter(
             StringRedisTemplate redisTemplate,
@@ -25,6 +28,7 @@ public class RedisOutcomeStreamPublisherAdapter implements OutcomeStreamPublishe
         this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper;
         this.outcomesStreamKey = properties.streams().outcomes();
+        this.trimOptions = XAddOptions.trim(TrimOptions.maxLen(properties.streamMaxLen()).approximate());
     }
 
     @Override
@@ -37,6 +41,6 @@ public class RedisOutcomeStreamPublisherAdapter implements OutcomeStreamPublishe
                 "payload", payloadJson
         );
         redisTemplate.opsForStream()
-                .add(StreamRecords.string(fields).withStreamKey(outcomesStreamKey));
+                .add(StreamRecords.string(fields).withStreamKey(outcomesStreamKey), trimOptions);
     }
 }
