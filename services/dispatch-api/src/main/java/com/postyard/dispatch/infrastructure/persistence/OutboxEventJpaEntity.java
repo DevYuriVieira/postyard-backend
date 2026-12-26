@@ -4,16 +4,20 @@ import com.postyard.dispatch.domain.model.OutboxEvent;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
+import jakarta.persistence.PostLoad;
+import jakarta.persistence.PostPersist;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
+import org.springframework.data.domain.Persistable;
 
 import java.time.Instant;
 import java.util.UUID;
 
 @Entity
 @Table(name = "outbox_events")
-public class OutboxEventJpaEntity {
+public class OutboxEventJpaEntity implements Persistable<UUID> {
 
     @Id
     private UUID id;
@@ -34,6 +38,9 @@ public class OutboxEventJpaEntity {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Transient
+    private boolean isNew;
+
     protected OutboxEventJpaEntity() {
     }
 
@@ -45,7 +52,24 @@ public class OutboxEventJpaEntity {
         entity.payload = event.payloadJson();
         entity.publishedAt = event.publishedAt();
         entity.createdAt = event.createdAt();
+        entity.isNew = event.publishedAt() == null;
         return entity;
+    }
+
+    @Override
+    public UUID getId() {
+        return id;
+    }
+
+    @Override
+    public boolean isNew() {
+        return isNew;
+    }
+
+    @PostLoad
+    @PostPersist
+    void markNotNew() {
+        this.isNew = false;
     }
 
     public OutboxEvent toDomain() {

@@ -98,7 +98,7 @@ public class MessageJpaEntity {
     public Message toDomain() {
         return new Message(
                 id,
-                version == null ? 0L : version,
+                version,
                 correlationId,
                 idempotencyKey,
                 recipient,
