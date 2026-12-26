@@ -18,7 +18,7 @@ Target stack: **Java 21**, **Spring Boot 4.2.1**, **Clean Architecture + ArchUni
 - [x] Add multi-stage non-root `services/delivery-worker/Dockerfile` compatible with `read_only: true` + `tmpfs: [/tmp]`.
 
 ## Phase 3: Staff Verification, ArchUnit, Chaos Proof & CI
-- [ ] Add **ArchUnit** fitness tests in both services verifying `domain` and `application` have zero framework imports.
-- [ ] Write JUnit 5 unit tests (monotonic transitions, Full-Jitter bounds, idempotent replay, consumer dedupe) + JSON contract tests + Testcontainers integration tests (PostgreSQL 17 + Redis 7).
-- [ ] Add reproducible chaos verification script (`scripts/verify-chaos.sh`): start `--scale delivery-worker=3`, dispatch 30-email batch, run `docker kill` on one active worker mid-flight, verify `XAUTOCLAIM` recovers every orphan job and 30/30 emails land in Mailpit with zero loss.
-- [ ] Add `.github/workflows/ci.yml`: Maven tests + ArchUnit + JaCoCo + automated `<= 500 LOC/file` check + Docker builds + Trivy OCI scans.
+- [x] Add **ArchUnit** fitness tests in both services verifying `domain` and `application` have zero framework imports.
+- [x] Write JUnit 5 unit tests (monotonic transitions, Full-Jitter bounds, idempotent replay, consumer dedupe) + JSON contract tests + Testcontainers integration tests (PostgreSQL 17 + Redis 7).
+- [x] Add reproducible chaos verification script (`scripts/verify-chaos.sh`): start `--scale delivery-worker=3`, dispatch 30-email batch, run `docker kill` on one active worker mid-flight, verify `XAUTOCLAIM` recovers every orphan job and 30/30 emails land in Mailpit with zero loss.
+- [x] Add `.github/workflows/ci.yml`: Maven tests + ArchUnit + JaCoCo + automated `<= 500 LOC/file` check + Docker builds + Trivy OCI scans.

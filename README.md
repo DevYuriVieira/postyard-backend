@@ -100,8 +100,11 @@ cp .env.example .env
 docker compose up --build --scale delivery-worker=3
 
 # Inspect real delivered emails in Mailpit: http://localhost:8025
-# Prove crash recovery (kill one worker mid-batch and watch XAUTOCLAIM deliver 100%):
-docker compose logs -f delivery-worker
+# Prove crash recovery (SIGKILL one worker mid-batch and verify 30/30 emails land in Mailpit):
+bash scripts/verify-chaos.sh
+
+# Enforce <= 500 LOC per file hygiene gate locally:
+bash scripts/check-loc.sh
 ```
 
 ---
