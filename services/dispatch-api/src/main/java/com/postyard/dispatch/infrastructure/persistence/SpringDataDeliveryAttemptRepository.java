@@ -21,7 +21,7 @@ public interface SpringDataDeliveryAttemptRepository extends JpaRepository<Deliv
             )
             VALUES (
                 :id, :messageId, :attemptNumber, :workerId, :correlationId,
-                :outcome, :errorMessage, :durationMs, :createdAt
+                :outcome, CAST(:errorMessage AS TEXT), :durationMs, :createdAt
             )
             ON CONFLICT (message_id, attempt_number) DO NOTHING
             """, nativeQuery = true)

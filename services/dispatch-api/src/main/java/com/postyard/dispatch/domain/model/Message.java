@@ -9,7 +9,7 @@ import java.util.UUID;
 public final class Message {
 
     private final UUID id;
-    private final long version;
+    private final Long version;
     private String correlationId;
     private final String idempotencyKey;
     private final String recipient;
@@ -28,7 +28,7 @@ public final class Message {
 
     public Message(
             UUID id,
-            long version,
+            Long version,
             String correlationId,
             String idempotencyKey,
             String recipient,
@@ -83,7 +83,7 @@ public final class Message {
     ) {
         return new Message(
                 id,
-                0L,
+                null,
                 correlationId,
                 idempotencyKey,
                 recipient,
@@ -178,7 +178,7 @@ public final class Message {
         return id;
     }
 
-    public long getVersion() {
+    public Long getVersion() {
         return version;
     }
 
