@@ -17,12 +17,14 @@ import org.springframework.data.redis.connection.stream.RecordId;
 import org.springframework.data.redis.connection.stream.StreamOffset;
 import org.springframework.data.redis.connection.stream.StreamReadOptions;
 import org.springframework.data.redis.connection.stream.StreamRecords;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StreamOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -55,6 +57,7 @@ public class RedisJobStreamAdapter implements JobStreamPort {
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     public List<ClaimedJobRecord> readNewJobs(int batchSize, Duration blockTimeout) {
         ensureConsumerGroup();
         StreamOperations<String, Object, Object> ops = redisTemplate.opsForStream();
@@ -171,11 +174,14 @@ public class RedisJobStreamAdapter implements JobStreamPort {
             return;
         }
         try {
-            redisTemplate.opsForStream().createGroup(
-                    properties.streams().jobs(),
-                    ReadOffset.from("0-0"),
-                    properties.groups().workers()
-            );
+            // Pass mkstream=true so worker startup succeeds on an empty Redis before any job is published.
+            redisTemplate.execute((RedisCallback<String>) connection ->
+                    connection.streamCommands().xGroupCreate(
+                            properties.streams().jobs().getBytes(StandardCharsets.UTF_8),
+                            properties.groups().workers(),
+                            ReadOffset.from("0-0"),
+                            true
+                    ));
         } catch (Exception ex) {
             if (!extractRootMessage(ex).contains("BUSYGROUP")) {
                 throw ex;
