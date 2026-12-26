@@ -60,7 +60,7 @@ services/dispatch-api/src/main/java/com/postyard/dispatch/
 
 ### Service 2: `services/delivery-worker` (Stateless Scalable SMTP Consumer)
 - **Networks:** **`queue_net` ONLY** (zero DB credentials, zero `db_net`, zero HTTP port).
-- **Owns:** Durable Redis Stream consumption (`XREADGROUP` + `XACK`), orphan job crash recovery (`XAUTOCLAIM` after `30s` idle), consumer deduplication guard (`SET NX EX 300`), real SMTP delivery to Mailpit (deterministic `Message-ID`), Full-Jitter exponential backoff (`ZSET`), DLQ routing, durable outcome emission (`XADD postyard:stream:outcomes`), graceful `SIGTERM` drain, JSON logging with `correlationId` MDC, and container heartbeats.
+- **Owns:** Durable Redis Stream consumption (`XREADGROUP` + `XACK`), orphan job crash recovery (`XPENDING` + `XCLAIM` after `30s` idle), post-SMTP deduplication guard (`SET EX 300`), real SMTP delivery to Mailpit (deterministic `Message-ID`), Full-Jitter exponential backoff (`ZSET`), DLQ routing, bounded `MAXLEN ~` outcome emission (`XADD postyard:stream:outcomes`), graceful `SIGTERM` drain, JSON logging with `correlationId` MDC, and container heartbeats.
 
 ```text
 services/delivery-worker/src/main/java/com/postyard/worker/
@@ -154,11 +154,11 @@ stateDiagram-v2
 
 | Redis Key | Type | Role |
 | :--- | :--- | :--- |
-| `postyard:stream:jobs` | `STREAM` (group: `delivery-workers`) | Durable at-least-once job delivery (`XADD` by Outbox relay, `XREADGROUP` / `XAUTOCLAIM 30s` / `XACK` by workers) |
-| `postyard:stream:outcomes` | `STREAM` (group: `dispatch-api`) | Durable delivery outcome feedback (`XADD` by workers, `XREADGROUP` / `XACK` by `dispatch-api`) |
-| `postyard:stream:dlq` | `STREAM` | Dead-Letter Stream mirror for exhausted jobs |
+| `postyard:stream:jobs` | `STREAM` (group: `delivery-workers`, `MAXLEN ~ 10000`) | Durable at-least-once job delivery (`XADD` by Outbox relay, `XREADGROUP` / `XPENDING`+`XCLAIM 30s` / `XACK` by workers) |
+| `postyard:stream:outcomes` | `STREAM` (group: `dispatch-api`, `MAXLEN ~ 10000`) | Durable delivery outcome feedback (`XADD` by workers, `XREADGROUP` / `XACK` by `dispatch-api`) |
+| `postyard:stream:dlq` | `STREAM` (`MAXLEN ~ 5000`) | Dead-Letter Stream mirror for exhausted jobs |
 | `postyard:queue:retry` | `ZSET` (score = due epoch ms) | Full-Jitter delayed retry queue promoted back into `postyard:stream:jobs` |
-| `postyard:dedupe:{messageId}:{attempt}` | `STRING` (`NX EX 300`) | Consumer idempotency guard preventing duplicate SMTP sends after `XAUTOCLAIM` |
+| `postyard:dedupe:{messageId}:{attempt}` | `STRING` (`EX 300`) | Post-SMTP delivery marker preventing duplicate sends after `XCLAIM` while re-emitting `SENT` if a worker died before `XACK` |
 | `postyard:worker:{hostname}` | `HASH` (TTL 10s) | Active container heartbeats (`hostname`, `startedAt`, `lastBeatAt`, `processedCount`) |
 
 ---
