@@ -1,5 +1,6 @@
 package com.postyard.dispatch.infrastructure.web;
 
+import com.postyard.dispatch.domain.exception.IdempotencyKeyPayloadMismatchException;
 import com.postyard.dispatch.domain.exception.InvalidReplayStateException;
 import com.postyard.dispatch.domain.exception.MessageNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -42,6 +43,22 @@ public class GlobalExceptionHandler {
                 request
         );
         detail.setProperty("currentStatus", ex.getCurrentStatus().name());
+        return detail;
+    }
+
+    @ExceptionHandler(IdempotencyKeyPayloadMismatchException.class)
+    public ProblemDetail handleIdempotencyPayloadMismatch(
+            IdempotencyKeyPayloadMismatchException ex,
+            HttpServletRequest request
+    ) {
+        ProblemDetail detail = buildProblem(
+                HttpStatus.UNPROCESSABLE_CONTENT,
+                "urn:postyard:error:idempotency-key-payload-mismatch",
+                "Idempotency Key Payload Mismatch",
+                ex.getMessage(),
+                request
+        );
+        detail.setProperty("idempotencyKey", ex.getIdempotencyKey());
         return detail;
     }
 
