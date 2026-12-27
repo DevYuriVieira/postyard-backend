@@ -48,9 +48,13 @@ class EmailWorkerLoopTest {
                 "dedupe:", "worker:"
         );
         WorkerStatsTracker tracker = new WorkerStatsTracker("worker-drain-1", Instant.now());
-        ClaimedJobRecord record = new ClaimedJobRecord(
+        ClaimedJobRecord firstRecord = new ClaimedJobRecord(
                 "1-0",
                 new DispatchJob(UUID.randomUUID(), "corr-mdc-1", "a@b.com", "Hi", "Body", false, 1, 3, Instant.now())
+        );
+        ClaimedJobRecord secondRecord = new ClaimedJobRecord(
+                "2-0",
+                new DispatchJob(UUID.randomUUID(), "corr-mdc-2", "b@b.com", "Hi 2", "Body", false, 1, 3, Instant.now())
         );
 
         CountDownLatch enteredProcess = new CountDownLatch(1);
@@ -59,7 +63,7 @@ class EmailWorkerLoopTest {
         AtomicReference<String> observedWorker = new AtomicReference<>();
 
         when(jobStreamPort.readNewJobs(anyInt(), any()))
-                .thenReturn(List.of(record))
+                .thenReturn(List.of(firstRecord, secondRecord))
                 .thenReturn(List.of());
         doAnswer(invocation -> {
             observedCorrelation.set(MDC.get("correlationId"));
@@ -67,7 +71,7 @@ class EmailWorkerLoopTest {
             enteredProcess.countDown();
             releaseProcess.await(2, TimeUnit.SECONDS);
             return null;
-        }).when(processUseCase).process(record);
+        }).when(processUseCase).process(firstRecord);
 
         EmailWorkerLoop loop = new EmailWorkerLoop(jobStreamPort, processUseCase, heartbeatUseCase, tracker, properties);
         loop.start();
@@ -83,6 +87,8 @@ class EmailWorkerLoopTest {
         assertThat(observedCorrelation.get()).isEqualTo("corr-mdc-1");
         assertThat(observedWorker.get()).isEqualTo("worker-drain-1");
         assertThat(MDC.get("correlationId")).isNull();
+        verify(processUseCase).process(secondRecord);
+        verify(jobStreamPort).deregisterConsumerIfIdle();
         verify(heartbeatUseCase).deregister();
     }
 }

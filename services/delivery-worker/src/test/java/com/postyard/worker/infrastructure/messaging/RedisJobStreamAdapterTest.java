@@ -9,9 +9,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.RedisStreamCommands.XAddOptions;
 import org.springframework.data.redis.connection.stream.Consumer;
 import org.springframework.data.redis.connection.stream.MapRecord;
+import org.springframework.data.redis.connection.stream.PendingMessage;
+import org.springframework.data.redis.connection.stream.PendingMessages;
 import org.springframework.data.redis.connection.stream.RecordId;
 import org.springframework.data.redis.connection.stream.StreamOffset;
 import org.springframework.data.redis.connection.stream.StreamReadOptions;
@@ -115,5 +118,26 @@ class RedisJobStreamAdapterTest {
 
         assertThat(promoted).isZero();
         verify(streamOps, never()).add(any(MapRecord.class), any(XAddOptions.class));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldDeregisterConsumerOnlyWhenPelIsEmpty() {
+        when(streamOps.read(any(Consumer.class), any(StreamReadOptions.class), any(StreamOffset.class)))
+                .thenReturn(List.of());
+        adapter.readNewJobs(1, Duration.ofMillis(10));
+
+        PendingMessage inFlight = new PendingMessage(
+                RecordId.of("9-0"), Consumer.from("workers", "worker-u1"), Duration.ofMillis(50), 1L
+        );
+        when(streamOps.pending(eq("jobs"), any(Consumer.class), any(Range.class), eq(1L)))
+                .thenReturn(new PendingMessages("workers", Range.unbounded(), List.of(inFlight)))
+                .thenReturn(new PendingMessages("workers", Range.unbounded(), List.of()));
+
+        adapter.deregisterConsumerIfIdle();
+        verify(streamOps, never()).deleteConsumer(eq("jobs"), any(Consumer.class));
+
+        adapter.deregisterConsumerIfIdle();
+        verify(streamOps).deleteConsumer(eq("jobs"), any(Consumer.class));
     }
 }
