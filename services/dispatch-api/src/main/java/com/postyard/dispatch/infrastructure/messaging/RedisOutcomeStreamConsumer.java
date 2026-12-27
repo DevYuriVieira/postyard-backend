@@ -77,6 +77,22 @@ public class RedisOutcomeStreamConsumer {
     @PreDestroy
     public void shutdown() {
         running.set(false);
+        synchronized (this) {
+            if (!groupInitialized.get()) {
+                return;
+            }
+            try {
+                StreamOperations<String, Object, Object> ops = redisTemplate.opsForStream();
+                String streamKey = properties.streams().outcomes();
+                Consumer consumer = Consumer.from(properties.groups().api(), consumerName);
+                PendingMessages pending = ops.pending(streamKey, consumer, Range.unbounded(), 1L);
+                if (pending == null || pending.isEmpty()) {
+                    ops.deleteConsumer(streamKey, consumer);
+                }
+            } catch (Exception ex) {
+                log.debug("Could not deregister outcome stream consumer during shutdown: {}", ex.getMessage());
+            }
+        }
     }
 
     private void ensureConsumerGroup() {
@@ -142,9 +158,6 @@ public class RedisOutcomeStreamConsumer {
         String groupName = properties.groups().api();
 
         for (MapRecord<String, Object, Object> record : records) {
-            if (!running.get()) {
-                return;
-            }
             Object rawPayload = record.getValue().get("payload");
             Object rawCorrelationId = record.getValue().get("correlationId");
             if (rawCorrelationId != null) {

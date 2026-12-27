@@ -20,4 +20,6 @@ public interface JobStreamPort {
     int promoteDueRetries(Instant now, int batchSize);
 
     void publishToDeadLetter(DispatchJob job, String workerId, String errorMessage);
+
+    void deregisterConsumerIfIdle();
 }

@@ -31,6 +31,7 @@ public class EmailWorkerLoop implements SmartLifecycle {
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private volatile CountDownLatch stoppedLatch = new CountDownLatch(0);
+    private volatile long stopDeadlineNanos = Long.MAX_VALUE;
 
     public EmailWorkerLoop(
             JobStreamPort jobStreamPort,
@@ -52,6 +53,7 @@ public class EmailWorkerLoop implements SmartLifecycle {
             return;
         }
         stoppedLatch = new CountDownLatch(1);
+        stopDeadlineNanos = Long.MAX_VALUE;
         // Non-daemon platform thread keeps the headless JVM alive (virtual threads are always daemon in Java 21).
         Thread.ofPlatform()
                 .daemon(false)
@@ -62,10 +64,11 @@ public class EmailWorkerLoop implements SmartLifecycle {
 
     @Override
     public void stop() {
+        stopDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(properties.drainTimeoutMs());
         if (!running.compareAndSet(true, false)) {
             return;
         }
-        log.info("SIGTERM received on {}; draining in-flight delivery before shutdown", statsTracker.workerId());
+        log.info("SIGTERM received on {}; draining in-flight batch before shutdown", statsTracker.workerId());
         try {
             boolean drained = stoppedLatch.await(properties.drainTimeoutMs(), TimeUnit.MILLISECONDS);
             if (!drained) {
@@ -73,6 +76,11 @@ public class EmailWorkerLoop implements SmartLifecycle {
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+        }
+        try {
+            jobStreamPort.deregisterConsumerIfIdle();
+        } catch (Exception ex) {
+            log.debug("Could not deregister idle stream consumer during shutdown: {}", ex.getMessage());
         }
         try {
             heartbeatUseCase.deregister();
@@ -93,10 +101,10 @@ public class EmailWorkerLoop implements SmartLifecycle {
                 try {
                     List<ClaimedJobRecord> records = jobStreamPort.readNewJobs(properties.pollBatchSize(), blockTimeout);
                     for (ClaimedJobRecord record : records) {
-                        processWithMdc(record);
-                        if (!running.get()) {
+                        if (!running.get() && System.nanoTime() >= stopDeadlineNanos) {
                             break;
                         }
+                        processWithMdc(record);
                     }
                 } catch (Exception ex) {
                     if (running.get()) {
