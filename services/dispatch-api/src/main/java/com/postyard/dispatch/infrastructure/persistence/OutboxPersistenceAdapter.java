@@ -34,4 +34,9 @@ public class OutboxPersistenceAdapter implements OutboxRepositoryPort {
     public void markPublished(UUID eventId, Instant publishedAt) {
         outboxRepository.markPublished(eventId, publishedAt);
     }
+
+    @Override
+    public int deletePublishedBefore(Instant cutoff) {
+        return outboxRepository.deletePublishedBefore(cutoff);
+    }
 }

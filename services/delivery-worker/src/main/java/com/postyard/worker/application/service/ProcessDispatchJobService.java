@@ -48,8 +48,9 @@ public final class ProcessDispatchJobService implements ProcessDispatchJobUseCas
         DispatchJob job = record.job();
         String workerId = statsTracker.workerId();
 
-        // Guard against duplicate SMTP dispatch when XAUTOCLAIM redelivers an unacknowledged attempt.
-        if (!dedupePort.tryAcquire(job.messageId(), job.attemptNumber())) {
+        // If a previous worker crashed after SMTP succeeded but before XACK, skip duplicate send and re-emit SENT.
+        if (dedupePort.isAlreadySent(job.messageId(), job.attemptNumber())) {
+            outcomePublisher.publish(DeliveryOutcome.sent(job, workerId, 0L, clock.instant()));
             jobStreamPort.acknowledge(record.streamRecordId());
             return;
         }
@@ -62,6 +63,7 @@ public final class ProcessDispatchJobService implements ProcessDispatchJobUseCas
                 throw new IllegalStateException("Simulated SMTP delivery failure");
             }
             emailTransport.send(job);
+            dedupePort.markSent(job.messageId(), job.attemptNumber());
             long durationMs = elapsedMs(startNanos);
             outcomePublisher.publish(DeliveryOutcome.sent(job, workerId, durationMs, clock.instant()));
             statsTracker.incrementProcessed();

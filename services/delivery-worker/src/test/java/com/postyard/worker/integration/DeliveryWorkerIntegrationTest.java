@@ -74,7 +74,7 @@ class DeliveryWorkerIntegrationTest {
     private ObjectMapper objectMapper;
 
     @Test
-    void shouldAutoCreateStreamGroupDeliverOnceReclaimOrphansAndPromoteRetries() throws Exception {
+    void shouldAutoCreateStreamGroupDeliverOnceReclaimOrphansPromoteRetriesAndRouteDlq() throws Exception {
         assertThat(jobStreamPort.readNewJobs(5, Duration.ofMillis(100))).isEmpty();
 
         DispatchJob job = new DispatchJob(
@@ -92,17 +92,20 @@ class DeliveryWorkerIntegrationTest {
         assertThat(reclaimed).hasSize(1);
 
         processDispatchJobUseCase.process(reclaimed.get(0));
-        // Second invocation simulates duplicate redelivery and must be suppressed by Redis SET NX EX dedupe.
+        // Second invocation simulates redelivery after crash and must suppress duplicate SMTP while re-emitting SENT.
         processDispatchJobUseCase.process(reclaimed.get(0));
 
         verify(emailTransportPort, times(1)).send(job);
-        assertThat(dedupePort.tryAcquire(job.messageId(), 1)).isFalse();
-        assertThat(redisTemplate.opsForStream().size("postyard:stream:outcomes")).isGreaterThanOrEqualTo(2L);
+        assertThat(dedupePort.isAlreadySent(job.messageId(), 1)).isTrue();
+        assertThat(redisTemplate.opsForStream().size("postyard:stream:outcomes")).isGreaterThanOrEqualTo(3L);
 
         DispatchJob retryJob = job.nextAttempt();
         jobStreamPort.enqueueRetry(retryJob, Instant.now().minusSeconds(1));
         assertThat(jobStreamPort.promoteDueRetries(Instant.now(), 10)).isEqualTo(1);
         assertThat(jobStreamPort.promoteDueRetries(Instant.now(), 10)).isZero();
+
+        jobStreamPort.publishToDeadLetter(job, "worker-it", "Exhausted");
+        assertThat(redisTemplate.opsForStream().size("postyard:stream:dlq")).isGreaterThanOrEqualTo(1L);
 
         heartbeatUseCase.publishHeartbeat();
         heartbeatUseCase.deregister();

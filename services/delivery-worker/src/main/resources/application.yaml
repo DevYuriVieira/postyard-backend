@@ -49,6 +49,8 @@ postyard:
     drain-timeout-ms: 15000
     retry-base-delay-ms: 1000
     retry-max-delay-ms: 30000
+    stream-max-len: 10000
+    dlq-max-len: 5000
     streams:
       jobs: postyard:stream:jobs
       outcomes: postyard:stream:outcomes

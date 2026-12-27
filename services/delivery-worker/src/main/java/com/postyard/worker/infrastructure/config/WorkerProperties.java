@@ -18,6 +18,8 @@ public record WorkerProperties(
         long drainTimeoutMs,
         long retryBaseDelayMs,
         long retryMaxDelayMs,
+        long streamMaxLen,
+        long dlqMaxLen,
         Streams streams,
         Queues queues,
         Groups groups,

@@ -38,6 +38,9 @@ wait_for_url() {
   return 1
 }
 
+echo "[chaos] Ensuring clean Docker Compose state..."
+docker compose down -v --remove-orphans >/dev/null 2>&1 || true
+
 echo "[chaos] Starting Postyard stack with --scale delivery-worker=${WORKER_SCALE} (WORKER_CLAIM_IDLE_MS=${CLAIM_IDLE_MS}ms)..."
 WORKER_CLAIM_IDLE_MS="$CLAIM_IDLE_MS" docker compose up -d --build --scale "delivery-worker=${WORKER_SCALE}"
 

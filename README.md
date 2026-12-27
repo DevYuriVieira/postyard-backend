@@ -1,6 +1,6 @@
 # Postyard Backend
 
-> **Production-Grade Event-Driven Microservices Platform for Asynchronous Email Dispatch** built with **Java 21**, **Spring Boot 4.2.1**, **Clean Architecture**, **Transactional Outbox**, **Redis 7 Streams (`XAUTOCLAIM`)**, **PostgreSQL 17**, **Mailpit**, and **Docker Compose V2** across **3 isolated Docker networks**.
+> **Production-Grade Event-Driven Microservices Platform for Asynchronous Email Dispatch** built with **Java 21**, **Spring Boot 4.2.1**, **Clean Architecture**, **Transactional Outbox**, **Redis 7 Streams (`XPENDING`/`XCLAIM`)**, **PostgreSQL 17**, **Mailpit**, and **Docker Compose V2** across **3 isolated Docker networks**.
 
 Companion front-end repository: **[postyard-frontend](https://github.com/DevYuriVieira/postyard-frontend)** (Angular 22 100% TypeScript SFCs + Nginx Unprivileged Reverse Proxy).
 
@@ -24,7 +24,7 @@ Inspired by the capstone architecture (**Chapter 6: Multi-Container Email Sender
 | **Architecture** | Python 3.6 scripts (`Bottle` + `worker.py`) | **2 Independent Microservices** (`dispatch-api` + `delivery-worker`) in **Java 21 + Spring Boot 4.2.1 (Clean Architecture + ArchUnit)** |
 | **Front-End & Edge** | Static HTML + `nginx:1.13` | **Angular 22 (100% TS SFCs · Zoneless Signals)** + **`nginx-unprivileged`** (Rate Limit, `X-Correlation-ID`, Zero-Buffer SSE) |
 | **Database & Consistency** | `postgres:9.6` + manual `init.sql` | **PostgreSQL 17** owned solely by `dispatch-api` + **Flyway** + **Transactional Outbox (`SKIP LOCKED`)** + optimistic locking (`@Version`) |
-| **Messaging & Reliability** | `redis:3.2` (`RPUSH`/`BLPOP`) + `sleep(15)` | **Redis 7 Streams (`XREADGROUP`/`XACK`/`XAUTOCLAIM`)** + **Full-Jitter Exponential Backoff** + **Consumer Dedupe** + **DLQ Replay** + **Graceful `SIGTERM`** |
+| **Messaging & Reliability** | `redis:3.2` (`RPUSH`/`BLPOP`) + `sleep(15)` | **Redis 7 Streams (`XREADGROUP`/`XACK`/`XPENDING`/`XCLAIM` + `MAXLEN ~`)** + **Full-Jitter Exponential Backoff** + **Post-SMTP Dedupe** + **DLQ Replay** + **Graceful `SIGTERM`** |
 | **Observability & Errors** | Unstructured `print()` | **End-to-End `X-Correlation-ID`**, JSON logs, **RFC 9457 `ProblemDetail`**, `/actuator/prometheus`, live Worker Heartbeats |
 | **Email Delivery** | Simulated console output | Real **SMTP delivery** with deterministic `Message-ID` captured in **Mailpit** (`:8025`) |
 | **Docker & Security** | `docker-compose` v1, root containers | **Compose V2**, 3 isolated networks, `read_only`, `cap_drop: [ALL]`, `no-new-privileges`, `mem_limit`/`cpus`, **Trivy** CI + Chaos `docker kill` proof |
@@ -47,9 +47,9 @@ flowchart LR
 
   subgraph queue_net["Network: queue_net (internal)"]
     API -->|"XADD stream:jobs\nXREADGROUP stream:outcomes"| Redis[("Redis 7 (AOF)\nstream:jobs · stream:outcomes\nretry ZSET · dlq · dedupe · heartbeats")]
-    Redis -->|"XREADGROUP + XAUTOCLAIM (30s)\nXADD stream:outcomes"| W1["delivery-worker-1"]
-    Redis -->|"XREADGROUP + XAUTOCLAIM (30s)\nXADD stream:outcomes"| W2["delivery-worker-2"]
-    Redis -->|"XREADGROUP + XAUTOCLAIM (30s)\nXADD stream:outcomes"| W3["delivery-worker-3"]
+    Redis -->|"XREADGROUP + XCLAIM (30s)\nXADD stream:outcomes"| W1["delivery-worker-1"]
+    Redis -->|"XREADGROUP + XCLAIM (30s)\nXADD stream:outcomes"| W2["delivery-worker-2"]
+    Redis -->|"XREADGROUP + XCLAIM (30s)\nXADD stream:outcomes"| W3["delivery-worker-3"]
     W1 -->|"SMTP :1025"| Mailpit["Mailpit\n(SMTP Sink + Inbox UI :8025)"]
     W2 -->|"SMTP :1025"| Mailpit
     W3 -->|"SMTP :1025"| Mailpit
@@ -115,4 +115,4 @@ bash scripts/check-loc.sh
 - [Pragmatic Implementation Plan](docs/IMPLEMENTATION_PLAN.md)
 - [ADR-001: Docker 3-Network Segmentation & Container Hardening](docs/adr/ADR-001-docker-network-segmentation.md)
 - [ADR-002: Independent Microservices Boundary & Clean Architecture](docs/adr/ADR-002-microservices-boundary-and-clean-architecture.md)
-- [ADR-003: Transactional Outbox, Redis Streams (`XAUTOCLAIM`), Backoff & Idempotent Delivery](docs/adr/ADR-003-redis-queue-retry-backoff-dlq.md)
+- [ADR-003: Transactional Outbox, Redis Streams (`XPENDING`/`XCLAIM`), Backoff & Idempotent Delivery](docs/adr/ADR-003-redis-queue-retry-backoff-dlq.md)

@@ -8,6 +8,8 @@ import com.postyard.worker.infrastructure.config.WorkerProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Range;
+import org.springframework.data.redis.connection.RedisStreamCommands.TrimOptions;
+import org.springframework.data.redis.connection.RedisStreamCommands.XAddOptions;
 import org.springframework.data.redis.connection.stream.Consumer;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.connection.stream.PendingMessage;
@@ -42,6 +44,8 @@ public class RedisJobStreamAdapter implements JobStreamPort {
     private final ObjectMapper objectMapper;
     private final WorkerStatsTracker statsTracker;
     private final WorkerProperties properties;
+    private final XAddOptions jobsTrimOptions;
+    private final XAddOptions dlqTrimOptions;
     private final AtomicBoolean groupInitialized = new AtomicBoolean(false);
 
     public RedisJobStreamAdapter(
@@ -54,6 +58,8 @@ public class RedisJobStreamAdapter implements JobStreamPort {
         this.objectMapper = objectMapper;
         this.statsTracker = statsTracker;
         this.properties = properties;
+        this.jobsTrimOptions = XAddOptions.trim(TrimOptions.maxLen(properties.streamMaxLen()).approximate());
+        this.dlqTrimOptions = XAddOptions.trim(TrimOptions.maxLen(properties.dlqMaxLen()).approximate());
     }
 
     @Override
@@ -76,13 +82,15 @@ public class RedisJobStreamAdapter implements JobStreamPort {
         String streamKey = properties.streams().jobs();
         String groupName = properties.groups().workers();
 
-        PendingMessages pending = ops.pending(streamKey, groupName, Range.unbounded(), batchSize);
+        long scanLimit = Math.max((long) batchSize * 5L, 50L);
+        PendingMessages pending = ops.pending(streamKey, groupName, Range.unbounded(), scanLimit);
         if (pending == null || pending.isEmpty()) {
             return List.of();
         }
 
         RecordId[] staleIds = pending.stream()
                 .filter(item -> item.getElapsedTimeSinceLastDelivery().compareTo(minIdle) >= 0)
+                .limit(batchSize)
                 .map(PendingMessage::getId)
                 .toArray(RecordId[]::new);
         if (staleIds.length == 0) {
@@ -146,7 +154,7 @@ public class RedisJobStreamAdapter implements JobStreamPort {
                         "payload", payloadJson
                 );
                 redisTemplate.opsForStream()
-                        .add(StreamRecords.string(fields).withStreamKey(properties.streams().jobs()));
+                        .add(StreamRecords.string(fields).withStreamKey(properties.streams().jobs()), jobsTrimOptions);
                 promoted++;
             } catch (JacksonException ex) {
                 log.error("Dropping unparseable retry payload: {}", ex.getMessage());
@@ -166,7 +174,7 @@ public class RedisJobStreamAdapter implements JobStreamPort {
                 "payload", payloadJson
         );
         redisTemplate.opsForStream()
-                .add(StreamRecords.string(fields).withStreamKey(properties.streams().dlq()));
+                .add(StreamRecords.string(fields).withStreamKey(properties.streams().dlq()), dlqTrimOptions);
     }
 
     private void ensureConsumerGroup() {

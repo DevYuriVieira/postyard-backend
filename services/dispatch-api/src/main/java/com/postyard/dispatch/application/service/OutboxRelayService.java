@@ -8,6 +8,8 @@ import com.postyard.dispatch.application.port.out.TransactionPort;
 import com.postyard.dispatch.domain.model.OutboxEvent;
 
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
@@ -59,5 +61,12 @@ public final class OutboxRelayService implements RelayOutboxUseCase {
             metrics.recordOutboxRelayed(relayed);
         }
         return relayed;
+    }
+
+    @Override
+    public int purgePublishedOlderThan(Duration retention) {
+        Objects.requireNonNull(retention, "retention must not be null");
+        Instant cutoff = clock.instant().minus(retention);
+        return transactionPort.executeInTransaction(() -> outboxRepository.deletePublishedBefore(cutoff));
     }
 }

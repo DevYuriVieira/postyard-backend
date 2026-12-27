@@ -3,6 +3,8 @@ package com.postyard.dispatch.infrastructure.messaging;
 import com.postyard.dispatch.application.port.out.JobStreamPublisherPort;
 import com.postyard.dispatch.domain.model.OutboxEvent;
 import com.postyard.dispatch.infrastructure.config.DispatchProperties;
+import org.springframework.data.redis.connection.RedisStreamCommands.TrimOptions;
+import org.springframework.data.redis.connection.RedisStreamCommands.XAddOptions;
 import org.springframework.data.redis.connection.stream.RecordId;
 import org.springframework.data.redis.connection.stream.StreamRecords;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -15,6 +17,7 @@ public class RedisStreamJobPublisherAdapter implements JobStreamPublisherPort {
 
     private final StringRedisTemplate redisTemplate;
     private final String jobsStreamKey;
+    private final XAddOptions trimOptions;
 
     public RedisStreamJobPublisherAdapter(
             StringRedisTemplate redisTemplate,
@@ -22,6 +25,7 @@ public class RedisStreamJobPublisherAdapter implements JobStreamPublisherPort {
     ) {
         this.redisTemplate = redisTemplate;
         this.jobsStreamKey = properties.streams().jobs();
+        this.trimOptions = XAddOptions.trim(TrimOptions.maxLen(properties.streamMaxLen()).approximate());
     }
 
     @Override
@@ -33,7 +37,7 @@ public class RedisStreamJobPublisherAdapter implements JobStreamPublisherPort {
                 "payload", event.payloadJson()
         );
         RecordId recordId = redisTemplate.opsForStream()
-                .add(StreamRecords.string(fields).withStreamKey(jobsStreamKey));
+                .add(StreamRecords.string(fields).withStreamKey(jobsStreamKey), trimOptions);
         if (recordId == null) {
             throw new IllegalStateException("Redis XADD returned null record ID for outbox event " + event.id());
         }
