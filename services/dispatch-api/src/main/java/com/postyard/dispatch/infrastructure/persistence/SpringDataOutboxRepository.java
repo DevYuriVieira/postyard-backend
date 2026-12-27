@@ -25,6 +25,15 @@ public interface SpringDataOutboxRepository extends JpaRepository<OutboxEventJpa
     int markPublished(@Param("id") UUID id, @Param("publishedAt") Instant publishedAt);
 
     @Modifying
-    @Query(value = "DELETE FROM outbox_events WHERE published_at IS NOT NULL AND published_at < :cutoff", nativeQuery = true)
+    @Query(value = """
+            DELETE FROM outbox_events
+            WHERE id IN (
+                SELECT id FROM outbox_events
+                WHERE published_at IS NOT NULL
+                  AND published_at < :cutoff
+                ORDER BY published_at ASC
+                LIMIT 500
+            )
+            """, nativeQuery = true)
     int deletePublishedBefore(@Param("cutoff") Instant cutoff);
 }
