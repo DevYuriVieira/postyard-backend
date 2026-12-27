@@ -15,6 +15,9 @@ import java.util.Objects;
 
 public final class OutboxRelayService implements RelayOutboxUseCase {
 
+    private static final int PURGE_SLICE_LIMIT = 500;
+    private static final int MAX_PURGE_SLICES_PER_RUN = 20;
+
     private final OutboxRepositoryPort outboxRepository;
     private final JobStreamPublisherPort jobStreamPublisher;
     private final DispatchMetricsPort metrics;
@@ -67,6 +70,14 @@ public final class OutboxRelayService implements RelayOutboxUseCase {
     public int purgePublishedOlderThan(Duration retention) {
         Objects.requireNonNull(retention, "retention must not be null");
         Instant cutoff = clock.instant().minus(retention);
-        return transactionPort.executeInTransaction(() -> outboxRepository.deletePublishedBefore(cutoff));
+        int totalDeleted = 0;
+        for (int slice = 0; slice < MAX_PURGE_SLICES_PER_RUN; slice++) {
+            int deleted = transactionPort.executeInTransaction(() -> outboxRepository.deletePublishedBefore(cutoff));
+            totalDeleted += deleted;
+            if (deleted < PURGE_SLICE_LIMIT) {
+                break;
+            }
+        }
+        return totalDeleted;
     }
 }

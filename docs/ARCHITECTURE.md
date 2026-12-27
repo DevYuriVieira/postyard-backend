@@ -165,5 +165,6 @@ stateDiagram-v2
 
 ## 5. Graceful Shutdown & Monotonic State Guarantees
 
-- **Worker `SIGTERM` Drain:** On container scale-down or stop, `EmailWorkerLoop` sets `running = false`, stops polling `XREADGROUP`, waits up to `15s` for any in-flight SMTP send to finish and emit `XADD outcome` + `XACK`, then exits cleanly.
+- **Worker `SIGTERM` Drain & Consumer Cleanup:** On container scale-down or stop, `EmailWorkerLoop` stops polling `XREADGROUP`, drains any already-claimed micro-batch records within the `15s` shutdown deadline so scale-downs avoid `30s` PEL reclaim latency, and executes `XGROUP DELCONSUMER` once `pending == 0`.
 - **Monotonic Transitions in `dispatch-api`:** Out-of-order redelivered events cannot regress a terminal `SENT` message back to `PROCESSING` or `RETRY_SCHEDULED`, protected by domain invariants + JPA `@Version` + `UNIQUE(message_id, attempt_number)`.
+- **Strict Same-Origin Edge Boundary (Zero Wildcard CORS):** `dispatch-api` intentionally exposes no `@CrossOrigin` headers; all browser traffic enters through the same-origin Nginx reverse proxy (`:8088/api/*` -> `dispatch-api:8080/api/*`, mirrored locally via Angular CLI `proxy.conf.json`).

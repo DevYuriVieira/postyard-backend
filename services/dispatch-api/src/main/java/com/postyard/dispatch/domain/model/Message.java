@@ -174,6 +174,18 @@ public final class Message {
         return this.attemptCount + 1;
     }
 
+    public boolean matchesIdempotentPayload(
+            String candidateRecipient,
+            String candidateSubject,
+            String candidateBody,
+            boolean candidateSimulateFailure
+    ) {
+        return this.recipient.equals(candidateRecipient)
+                && this.subject.equals(candidateSubject)
+                && this.body.equals(candidateBody)
+                && this.simulateFailure == candidateSimulateFailure;
+    }
+
     public UUID getId() {
         return id;
     }

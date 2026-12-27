@@ -9,6 +9,7 @@ import com.postyard.dispatch.application.port.in.QueryMessagesUseCase;
 import com.postyard.dispatch.application.port.in.QueryMessagesUseCase.MessageDetail;
 import com.postyard.dispatch.application.port.in.QueryMessagesUseCase.MessagePage;
 import com.postyard.dispatch.application.port.in.ReplayDeadLetterUseCase;
+import com.postyard.dispatch.domain.exception.IdempotencyKeyPayloadMismatchException;
 import com.postyard.dispatch.domain.exception.InvalidReplayStateException;
 import com.postyard.dispatch.domain.exception.MessageNotFoundException;
 import com.postyard.dispatch.domain.model.AttemptOutcome;
@@ -177,5 +178,36 @@ class MessageControllerWebTest {
         mockMvc.perform(post("/api/messages/{id}/replay", lockedId))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.type").value("urn:postyard:error:optimistic-lock-conflict"));
+
+        when(dispatchMessageUseCase.dispatch(any()))
+                .thenThrow(new IdempotencyKeyPayloadMismatchException("idem-conflict"));
+
+        mockMvc.perform(post("/api/messages")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Idempotency-Key", "idem-conflict")
+                        .content("""
+                                {
+                                  "recipient": "other@postyard.local",
+                                  "subject": "Different",
+                                  "body": "Payload"
+                                }
+                                """))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.type").value("urn:postyard:error:idempotency-key-payload-mismatch"))
+                .andExpect(jsonPath("$.idempotencyKey").value("idem-conflict"));
+
+        String oversizedRecipient = "a".repeat(235) + "@example.com";
+        mockMvc.perform(post("/api/messages/batch")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "recipient": "%s",
+                                  "subject": "Batch",
+                                  "body": "Body",
+                                  "count": 10
+                                }
+                                """.formatted(oversizedRecipient)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.type").value("urn:postyard:error:validation-failed"));
     }
 }

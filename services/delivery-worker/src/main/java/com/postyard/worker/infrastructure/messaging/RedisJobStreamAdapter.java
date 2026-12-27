@@ -177,6 +177,20 @@ public class RedisJobStreamAdapter implements JobStreamPort {
                 .add(StreamRecords.string(fields).withStreamKey(properties.streams().dlq()), dlqTrimOptions);
     }
 
+    @Override
+    public void deregisterConsumerIfIdle() {
+        if (!groupInitialized.get()) {
+            return;
+        }
+        StreamOperations<String, Object, Object> ops = redisTemplate.opsForStream();
+        String streamKey = properties.streams().jobs();
+        Consumer consumer = Consumer.from(properties.groups().workers(), statsTracker.workerId());
+        PendingMessages pending = ops.pending(streamKey, consumer, Range.unbounded(), 1L);
+        if (pending == null || pending.isEmpty()) {
+            ops.deleteConsumer(streamKey, consumer);
+        }
+    }
+
     private void ensureConsumerGroup() {
         if (groupInitialized.get()) {
             return;

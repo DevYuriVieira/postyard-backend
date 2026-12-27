@@ -15,6 +15,7 @@ import com.postyard.dispatch.application.service.DispatchMessageService;
 import com.postyard.dispatch.application.service.OutboxRelayService;
 import com.postyard.dispatch.application.service.ReplayDeadLetterService;
 import com.postyard.dispatch.domain.exception.DuplicateIdempotencyKeyException;
+import com.postyard.dispatch.domain.exception.IdempotencyKeyPayloadMismatchException;
 import com.postyard.dispatch.domain.model.DeliveryAttempt;
 import com.postyard.dispatch.domain.model.DeliveryOutcomeEvent;
 import com.postyard.dispatch.domain.model.DeliveryOutcomeType;
@@ -37,6 +38,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -199,11 +201,28 @@ class DispatchServicesTest {
     }
 
     @Test
-    void shouldPurgePublishedOutboxEventsOlderThanRetention() {
-        when(outboxRepository.deletePublishedBefore(NOW.minus(Duration.ofHours(24)))).thenReturn(7);
+    void shouldRejectIdempotencyKeyReuseWithDifferentPayload() {
+        Message existing = Message.createNew(
+                UUID.randomUUID(), "corr-old", "key-mismatch", "alice@b.com", "Hi", "Body", false, 3, NOW
+        );
+        when(messageRepository.findByIdempotencyKey("key-mismatch")).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> dispatchService.dispatch(
+                new DispatchMessageCommand("bob@b.com", "Hi", "Body", false, "key-mismatch", "corr-new")
+        )).isInstanceOf(IdempotencyKeyPayloadMismatchException.class);
+
+        verify(outboxRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldPurgePublishedOutboxEventsInBoundedSlicesOlderThanRetention() {
+        when(outboxRepository.deletePublishedBefore(NOW.minus(Duration.ofHours(24))))
+                .thenReturn(500)
+                .thenReturn(120);
 
         int purged = outboxRelayService.purgePublishedOlderThan(Duration.ofHours(24));
 
-        assertThat(purged).isEqualTo(7);
+        assertThat(purged).isEqualTo(620);
+        verify(outboxRepository, times(2)).deletePublishedBefore(NOW.minus(Duration.ofHours(24)));
     }
 }

@@ -102,11 +102,14 @@ class RedisOutcomeStreamConsumerTest {
                 .thenThrow(new RuntimeException("BUSYGROUP Consumer Group name already exists"));
         when(streamOps.read(any(Consumer.class), any(StreamReadOptions.class), any(StreamOffset.class)))
                 .thenReturn(List.of());
+        when(streamOps.pending(eq("outcomes"), any(Consumer.class), any(Range.class), eq(1L)))
+                .thenReturn(new PendingMessages("api", Range.unbounded(), List.of()));
 
         consumer.pollOutcomes();
         consumer.shutdown();
         consumer.pollOutcomes();
 
         verify(streamOps).read(any(Consumer.class), any(StreamReadOptions.class), any(StreamOffset.class));
+        verify(streamOps).deleteConsumer(eq("outcomes"), any(Consumer.class));
     }
 }

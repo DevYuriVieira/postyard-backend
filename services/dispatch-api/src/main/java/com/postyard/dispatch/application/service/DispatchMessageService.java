@@ -10,6 +10,7 @@ import com.postyard.dispatch.application.port.out.OutboxRepositoryPort;
 import com.postyard.dispatch.application.port.out.RealtimeStreamPort;
 import com.postyard.dispatch.application.port.out.TransactionPort;
 import com.postyard.dispatch.domain.exception.DuplicateIdempotencyKeyException;
+import com.postyard.dispatch.domain.exception.IdempotencyKeyPayloadMismatchException;
 import com.postyard.dispatch.domain.exception.MessageNotFoundException;
 import com.postyard.dispatch.domain.model.DeliveryAttempt;
 import com.postyard.dispatch.domain.model.DispatchJobPayload;
@@ -63,6 +64,8 @@ public final class DispatchMessageService implements DispatchMessageUseCase, Dis
     public DispatchResult dispatch(DispatchMessageCommand command) {
         Objects.requireNonNull(command, "command must not be null");
         String normalizedKey = normalizeKey(command.idempotencyKey());
+        String trimmedRecipient = command.recipient().trim();
+        String trimmedSubject = command.subject().trim();
         Instant now = clock.instant();
 
         DispatchResult result;
@@ -71,6 +74,7 @@ public final class DispatchMessageService implements DispatchMessageUseCase, Dis
                 if (normalizedKey != null) {
                     Optional<Message> existing = messageRepository.findByIdempotencyKey(normalizedKey);
                     if (existing.isPresent()) {
+                        verifyPayloadMatches(existing.get(), normalizedKey, trimmedRecipient, trimmedSubject, command);
                         return new DispatchResult(existing.get(), true);
                     }
                 }
@@ -79,8 +83,8 @@ public final class DispatchMessageService implements DispatchMessageUseCase, Dis
                         UUID.randomUUID(),
                         command.correlationId(),
                         normalizedKey,
-                        command.recipient().trim(),
-                        command.subject().trim(),
+                        trimmedRecipient,
+                        trimmedSubject,
                         command.body(),
                         command.simulateFailure(),
                         defaultMaxAttempts,
@@ -98,9 +102,10 @@ public final class DispatchMessageService implements DispatchMessageUseCase, Dis
                 return new DispatchResult(saved, false);
             });
         } catch (DuplicateIdempotencyKeyException ex) {
-            // Concurrent request won the unique constraint race; return the winning message idempotently.
+            // Concurrent request won the unique constraint race; return the winning message idempotently if payload matches.
             Message existing = messageRepository.findByIdempotencyKey(normalizedKey)
                     .orElseThrow(() -> ex);
+            verifyPayloadMatches(existing, normalizedKey, trimmedRecipient, trimmedSubject, command);
             result = new DispatchResult(existing, true);
         }
 
@@ -169,6 +174,18 @@ public final class DispatchMessageService implements DispatchMessageUseCase, Dis
                 .orElseThrow(() -> new MessageNotFoundException(messageId));
         List<DeliveryAttempt> attempts = messageRepository.findAttemptsByMessageId(messageId);
         return new MessageDetail(message, attempts);
+    }
+
+    private static void verifyPayloadMatches(
+            Message existing,
+            String idempotencyKey,
+            String recipient,
+            String subject,
+            DispatchMessageCommand command
+    ) {
+        if (!existing.matchesIdempotentPayload(recipient, subject, command.body(), command.simulateFailure())) {
+            throw new IdempotencyKeyPayloadMismatchException(idempotencyKey);
+        }
     }
 
     private static String normalizeKey(String key) {

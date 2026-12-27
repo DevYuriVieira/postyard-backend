@@ -119,6 +119,19 @@ class DispatchApiIntegrationTest {
         assertThat(objectMapper.readTree(duplicate.getResponse().getContentAsString()).get("id").asString())
                 .isEqualTo(messageId.toString());
 
+        mockMvc.perform(post("/api/messages")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Idempotency-Key", idempotencyKey)
+                        .content("""
+                                {
+                                  "recipient": "different@postyard.local",
+                                  "subject": "Integration Proof",
+                                  "body": "Testing PostgreSQL 17 + Redis 7 Streams"
+                                }
+                                """))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.type").value("urn:postyard:error:idempotency-key-payload-mismatch"));
+
         assertThat(relayOutboxUseCase.relayPending(50)).isEqualTo(1);
         assertThat(redisTemplate.opsForStream().size("postyard:stream:jobs")).isGreaterThanOrEqualTo(1L);
 
