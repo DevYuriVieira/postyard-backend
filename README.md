@@ -58,7 +58,7 @@ Companion front-end console: **[postyard-frontend](https://github.com/DevYuriVie
 ## Table of Contents
 
 <details open>
-<summary><b>Click to expand / collapse full table of contents (33 sections)</b></summary>
+<summary><b>Click to expand / collapse full table of contents (35 sections)</b></summary>
 
 ### Part I: Origin, Architecture, Domain & Invariants
 - [1. Overview & Cod3r Modernization Reference](#en-1-overview)
@@ -100,6 +100,8 @@ Companion front-end console: **[postyard-frontend](https://github.com/DevYuriVie
 - [31. Technical Appendix C — Hardened Dockerfiles (`UID 1001`) & 3-Network `compose.yaml` Blueprint](#en-31-appendix-c)
 - [32. Technical Appendix D — Complete 23-Suite Test Catalog & `SIGKILL` Chaos Verification Blueprint](#en-32-appendix-d)
 - [33. Technical Appendix E — SHA-Pinned CI/CD Pipeline, LOC Hygiene Gate & PromQL Alert Rules](#en-33-appendix-e)
+- [34. Technical Appendix F — Core Invariants Source Blueprints (Outbox, Full-Jitter, Post-SMTP Dedupe & Monotonicity)](#en-34-appendix-f)
+- [35. Technical Appendix G — Network Traffic Matrix, Multi-Repo Integration & Production Readiness Checklist](#en-35-appendix-g)
 
 </details>
 
@@ -1109,6 +1111,119 @@ groups:
 
 ---
 
+<a id="en-34-appendix-f"></a>
+## 34. Technical Appendix F — Core Invariants Source Blueprints (Outbox, Full-Jitter, Post-SMTP Dedupe & Monotonicity)
+
+### 1. Partial-Outage Safe Outbox Relay (`OutboxRelayService.java`)
+```java
+@Override
+public int relayPending(int batchSize) {
+    int safeBatchSize = Math.max(1, batchSize);
+    int relayed = transactionPort.executeInTransaction(() -> {
+        List<OutboxEvent> batch = outboxRepository.claimUnpublishedBatch(safeBatchSize);
+        int publishedCount = 0;
+        for (OutboxEvent event : batch) {
+            try {
+                jobStreamPublisher.publish(event);
+                outboxRepository.markPublished(event.id(), clock.instant());
+                publishedCount++;
+            } catch (RuntimeException ex) {
+                if (publishedCount == 0) {
+                    throw ex;
+                }
+                // Commit events already pushed to Redis while leaving the failing row unpublished for retry.
+                break;
+            }
+        }
+        return publishedCount;
+    });
+    if (relayed > 0) {
+        metrics.recordOutboxRelayed(relayed);
+    }
+    return relayed;
+}
+```
+
+### 2. Full-Jitter Exponential Backoff (`RetryPolicy.java`)
+```java
+// Full-Jitter backoff random(0, min(cap, base * 2^(attempt - 1))) prevents synchronized retry storms.
+public Duration computeDelay(int attemptNumber) {
+    if (attemptNumber < 1) {
+        throw new IllegalArgumentException("attemptNumber must be >= 1");
+    }
+    int exponent = Math.min(20, attemptNumber - 1);
+    long multiplier = 1L << exponent;
+    long exponential = baseDelayMs > Long.MAX_VALUE / multiplier ? maxDelayMs : baseDelayMs * multiplier;
+    long ceiling = Math.min(maxDelayMs, exponential);
+    double factor = Math.max(0.0, Math.min(1.0, randomUnit.getAsDouble()));
+    long delayMs = Math.max(1L, Math.round(factor * ceiling));
+    return Duration.ofMillis(delayMs);
+}
+```
+
+### 3. Post-SMTP Deduplication & `SENT` Re-Emission (`ProcessDispatchJobService.java`)
+```java
+// If a previous worker crashed after SMTP succeeded but before XACK, skip duplicate send and re-emit SENT.
+if (dedupePort.isAlreadySent(job.messageId(), job.attemptNumber())) {
+    outcomePublisher.publish(DeliveryOutcome.sent(job, workerId, 0L, clock.instant()));
+    jobStreamPort.acknowledge(record.streamRecordId());
+    return;
+}
+
+outcomePublisher.publish(DeliveryOutcome.processing(job, workerId, clock.instant()));
+emailTransport.send(job);
+dedupePort.markSent(job.messageId(), job.attemptNumber());
+outcomePublisher.publish(DeliveryOutcome.sent(job, workerId, durationMs, clock.instant()));
+statsTracker.incrementProcessed();
+jobStreamPort.acknowledge(record.streamRecordId());
+```
+
+### 4. Monotonic State Guard (`Message.java`)
+```java
+// Monotonic transition guard: terminal SENT and older attempts never regress state under at-least-once delivery.
+public boolean applyDeliveryOutcome(DeliveryOutcomeEvent outcome, Instant now) {
+    if (this.status.isTerminal()) {
+        return false;
+    }
+    if (outcome.attemptNumber() < this.attemptCount) {
+        return false;
+    }
+    if (outcome.attemptNumber() == this.attemptCount
+            && outcome.outcomeType() == DeliveryOutcomeType.PROCESSING
+            && this.status != MessageStatus.QUEUED
+            && this.status != MessageStatus.RETRY_SCHEDULED) {
+        return false;
+    }
+    ...
+}
+```
+
+---
+
+<a id="en-35-appendix-g"></a>
+## 35. Technical Appendix G — Network Traffic Matrix, Multi-Repo Integration & Production Readiness Checklist
+
+### 3-Network Least-Privilege Traffic Matrix
+
+| Source Container | Destination Container | Network | Port / Protocol | Allowed? |
+|---|---|---|---|---|
+| `postyard-frontend` (Nginx) | `dispatch-api` | `edge_net` (`postyard_edge_net`) | `8080/tcp` (HTTP/1.1 + SSE) | **Yes** |
+| `dispatch-api` | `db` (PostgreSQL 17) | `db_net` (`internal: true`) | `5432/tcp` (JDBC) | **Yes** |
+| `dispatch-api` | `queue` (Redis 7) | `queue_net` (`internal: true`) | `6379/tcp` (Streams + Hash) | **Yes** |
+| `delivery-worker` (`1..N`) | `queue` (Redis 7) | `queue_net` (`internal: true`) | `6379/tcp` (Streams + ZSET) | **Yes** |
+| `delivery-worker` (`1..N`) | `mailpit` | `queue_net` (`internal: true`) | `1025/tcp` (SMTP) | **Yes** |
+| `delivery-worker` (`1..N`) | `db` (PostgreSQL 17) | *None (isolated)* | `5432/tcp` | **Blocked by Docker** |
+| `postyard-frontend` (Nginx) | `db` / `queue` | *None (isolated)* | `5432` / `6379` | **Blocked by Docker** |
+| Host Browser | `mailpit` | `edge_net` | `8025/tcp` (Web Inbox UI) | **Yes** |
+
+### Production Readiness & Cross-Repo Parity Checklist
+- [x] **Architecture & Hygiene:** 2 independent microservices (`dispatch-api` + `delivery-worker`), 5 ArchUnit rules, `<= 500 LOC/file` CI gate, zero shared runtime JARs, 100% English source code.
+- [x] **Data & Messaging Durability:** Flyway `V1`–`V2`, `ddl-auto: validate`, `open-in-view: false`, Transactional Outbox (`FOR UPDATE SKIP LOCKED`), bounded 500-row retention purge, Redis 7 AOF Streams (`MAXLEN ~`, `XPENDING`/`XCLAIM`, post-commit `XACK`).
+- [x] **Idempotency & Resilience:** `Idempotency-Key` (`202`/`200`/`422`), post-SMTP dedupe marker (`EX 300`) + deterministic SMTP `Message-ID`, Full-Jitter `ZSET` retries, atomic `ZREM` promotion, bounded `SIGTERM` drain, PEL-safe `XGROUP DELCONSUMER`, and `30/30` `SIGKILL` chaos proof.
+- [x] **Security & Companion Alignment:** Non-root `UID/GID 1001:1001`, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, SHA-pinned GitHub Actions, Trivy `0` `CRITICAL`/`HIGH`, same-origin edge boundary, and 100% wire-level contract parity with **[postyard-frontend](https://github.com/DevYuriVieira/postyard-frontend)** (`scripts/verify-e2e.sh`).
+
+---
+
 <a name="-português"></a>
 # 🇧🇷 Português
 
@@ -1140,7 +1255,7 @@ groups:
 ## Índice Geral de Conteúdos
 
 <details open>
-<summary><b>Clique para expandir / recolher o índice completo (33 seções)</b></summary>
+<summary><b>Clique para expandir / recolher o índice completo (35 seções)</b></summary>
 
 ### Parte I: Origem, Arquitetura, Domínio e Invariantes
 - [1. Visão Geral & Referência de Modernização (Cod3r)](#pt-1-overview)
@@ -1182,6 +1297,8 @@ groups:
 - [31. Apêndice Técnico C — Blueprints de Dockerfiles (`UID 1001`) e `compose.yaml` em 3 Redes](#pt-31-appendix-c)
 - [32. Apêndice Técnico D — Catálogo Completo das 23 Suítes de Teste e Prova de Caos `SIGKILL`](#pt-32-appendix-d)
 - [33. Apêndice Técnico E — Pipeline CI/CD Pinado por SHA, Gate de LOC e Regras de Alerta PromQL](#pt-33-appendix-e)
+- [34. Apêndice Técnico F — Blueprints de Código das Invariantes Centrais (Outbox, Full-Jitter, Dedupe Pós-SMTP & Monotonicidade)](#pt-34-appendix-f)
+- [35. Apêndice Técnico G — Matriz de Tráfego de Rede, Integração Multi-Repo & Checklist de Prontidão](#pt-35-appendix-g)
 
 </details>
 
@@ -2188,3 +2305,116 @@ groups:
         annotations:
           summary: "Over 25% of email delivery attempts are entering Full-Jitter retry"
 ```
+
+---
+
+<a id="pt-34-appendix-f"></a>
+## 34. Apêndice Técnico F — Blueprints de Código das Invariantes Centrais (Outbox, Full-Jitter, Dedupe Pós-SMTP & Monotonicidade)
+
+### 1. Relay do Outbox Seguro em Queda Parcial (`OutboxRelayService.java`)
+```java
+@Override
+public int relayPending(int batchSize) {
+    int safeBatchSize = Math.max(1, batchSize);
+    int relayed = transactionPort.executeInTransaction(() -> {
+        List<OutboxEvent> batch = outboxRepository.claimUnpublishedBatch(safeBatchSize);
+        int publishedCount = 0;
+        for (OutboxEvent event : batch) {
+            try {
+                jobStreamPublisher.publish(event);
+                outboxRepository.markPublished(event.id(), clock.instant());
+                publishedCount++;
+            } catch (RuntimeException ex) {
+                if (publishedCount == 0) {
+                    throw ex;
+                }
+                // Commit events already pushed to Redis while leaving the failing row unpublished for retry.
+                break;
+            }
+        }
+        return publishedCount;
+    });
+    if (relayed > 0) {
+        metrics.recordOutboxRelayed(relayed);
+    }
+    return relayed;
+}
+```
+
+### 2. Backoff Exponencial Full-Jitter (`RetryPolicy.java`)
+```java
+// Full-Jitter backoff random(0, min(cap, base * 2^(attempt - 1))) prevents synchronized retry storms.
+public Duration computeDelay(int attemptNumber) {
+    if (attemptNumber < 1) {
+        throw new IllegalArgumentException("attemptNumber must be >= 1");
+    }
+    int exponent = Math.min(20, attemptNumber - 1);
+    long multiplier = 1L << exponent;
+    long exponential = baseDelayMs > Long.MAX_VALUE / multiplier ? maxDelayMs : baseDelayMs * multiplier;
+    long ceiling = Math.min(maxDelayMs, exponential);
+    double factor = Math.max(0.0, Math.min(1.0, randomUnit.getAsDouble()));
+    long delayMs = Math.max(1L, Math.round(factor * ceiling));
+    return Duration.ofMillis(delayMs);
+}
+```
+
+### 3. Deduplicação Pós-SMTP e Reemissão de `SENT` (`ProcessDispatchJobService.java`)
+```java
+// If a previous worker crashed after SMTP succeeded but before XACK, skip duplicate send and re-emit SENT.
+if (dedupePort.isAlreadySent(job.messageId(), job.attemptNumber())) {
+    outcomePublisher.publish(DeliveryOutcome.sent(job, workerId, 0L, clock.instant()));
+    jobStreamPort.acknowledge(record.streamRecordId());
+    return;
+}
+
+outcomePublisher.publish(DeliveryOutcome.processing(job, workerId, clock.instant()));
+emailTransport.send(job);
+dedupePort.markSent(job.messageId(), job.attemptNumber());
+outcomePublisher.publish(DeliveryOutcome.sent(job, workerId, durationMs, clock.instant()));
+statsTracker.incrementProcessed();
+jobStreamPort.acknowledge(record.streamRecordId());
+```
+
+### 4. Trava de Transição Monotônica (`Message.java`)
+```java
+// Monotonic transition guard: terminal SENT and older attempts never regress state under at-least-once delivery.
+public boolean applyDeliveryOutcome(DeliveryOutcomeEvent outcome, Instant now) {
+    if (this.status.isTerminal()) {
+        return false;
+    }
+    if (outcome.attemptNumber() < this.attemptCount) {
+        return false;
+    }
+    if (outcome.attemptNumber() == this.attemptCount
+            && outcome.outcomeType() == DeliveryOutcomeType.PROCESSING
+            && this.status != MessageStatus.QUEUED
+            && this.status != MessageStatus.RETRY_SCHEDULED) {
+        return false;
+    }
+    ...
+}
+```
+
+---
+
+<a id="pt-35-appendix-g"></a>
+## 35. Apêndice Técnico G — Matriz de Tráfego de Rede, Integração Multi-Repo & Checklist de Prontidão
+
+### Matriz de Tráfego Least-Privilege nas 3 Redes
+
+| Container de Origem | Container de Destino | Rede | Porta / Protocolo | Permitido? |
+|---|---|---|---|---|
+| `postyard-frontend` (Nginx) | `dispatch-api` | `edge_net` (`postyard_edge_net`) | `8080/tcp` (HTTP/1.1 + SSE) | **Sim** |
+| `dispatch-api` | `db` (PostgreSQL 17) | `db_net` (`internal: true`) | `5432/tcp` (JDBC) | **Sim** |
+| `dispatch-api` | `queue` (Redis 7) | `queue_net` (`internal: true`) | `6379/tcp` (Streams + Hash) | **Sim** |
+| `delivery-worker` (`1..N`) | `queue` (Redis 7) | `queue_net` (`internal: true`) | `6379/tcp` (Streams + ZSET) | **Sim** |
+| `delivery-worker` (`1..N`) | `mailpit` | `queue_net` (`internal: true`) | `1025/tcp` (SMTP) | **Sim** |
+| `delivery-worker` (`1..N`) | `db` (PostgreSQL 17) | *Nenhuma (isolado)* | `5432/tcp` | **Bloqueado pelo Docker** |
+| `postyard-frontend` (Nginx) | `db` / `queue` | *Nenhuma (isolado)* | `5432` / `6379` | **Bloqueado pelo Docker** |
+| Navegador do Host | `mailpit` | `edge_net` | `8025/tcp` (Web Inbox UI) | **Sim** |
+
+### Checklist de Prontidão de Produção & Paridade Cross-Repo
+- [x] **Arquitetura & Higiene:** 2 microserviços independentes (`dispatch-api` + `delivery-worker`), 5 regras ArchUnit, gate CI `<= 500 LOC/arquivo`, zero JAR compartilhado em runtime e código 100% em inglês.
+- [x] **Durabilidade de Dados & Mensageria:** Flyway `V1`–`V2`, `ddl-auto: validate`, `open-in-view: false`, Transactional Outbox (`FOR UPDATE SKIP LOCKED`), expurgo fatiado em 500 linhas, Redis 7 AOF Streams (`MAXLEN ~`, `XPENDING`/`XCLAIM`, `XACK` pós-commit).
+- [x] **Idempotência & Resiliência:** `Idempotency-Key` (`202`/`200`/`422`), marker pós-SMTP (`EX 300`) + `Message-ID` SMTP determinístico, retries Full-Jitter em `ZSET`, promoção atômica `ZREM`, drain gracioso `SIGTERM`, `XGROUP DELCONSUMER` seguro e prova de caos `SIGKILL` (`30/30`).
+- [x] **Segurança & Alinhamento Multi-Repo:** `UID/GID 1001:1001` non-root, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, GitHub Actions pinadas por SHA, Trivy `0` `CRITICAL`/`HIGH`, borda same-origin e paridade 100% no fio com o **[postyard-frontend](https://github.com/DevYuriVieira/postyard-frontend)** (`scripts/verify-e2e.sh`).
