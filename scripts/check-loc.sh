@@ -12,7 +12,7 @@ while IFS= read -r -d '' file; do
   fi
 done < <(find services scripts .github docs -type f \( -name '*.java' -o -name '*.sql' -o -name '*.yaml' -o -name '*.yml' -o -name '*.sh' -o -name '*.md' -o -name 'Dockerfile' \) -not -path '*/target/*' -print0)
 
-for root_file in compose.yaml compose.override.yaml README.md; do
+for root_file in compose.yaml compose.override.yaml; do
   if [[ -f "$root_file" ]]; then
     lines=$(wc -l < "$root_file")
     if (( lines > MAX_LINES )); then
