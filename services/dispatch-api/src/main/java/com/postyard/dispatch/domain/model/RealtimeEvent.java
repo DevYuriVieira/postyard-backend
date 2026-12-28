@@ -12,6 +12,7 @@ public record RealtimeEvent(
         int attemptCount,
         int maxAttempts,
         String lastError,
+        Instant nextRetryAt,
         Instant timestamp
 ) {
     public static RealtimeEvent fromMessage(String eventType, Message message, Instant timestamp) {
@@ -24,6 +25,7 @@ public record RealtimeEvent(
                 message.getAttemptCount(),
                 message.getMaxAttempts(),
                 message.getLastError(),
+                message.getNextRetryAt(),
                 timestamp
         );
     }

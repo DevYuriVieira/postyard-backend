@@ -30,6 +30,7 @@ import java.util.UUID;
 public final class DispatchMessageService implements DispatchMessageUseCase, DispatchBatchUseCase, QueryMessagesUseCase {
 
     private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_RECIPIENT_LENGTH = 255;
 
     private final MessageRepositoryPort messageRepository;
     private final OutboxRepositoryPort outboxRepository;
@@ -200,6 +201,16 @@ public final class DispatchMessageService implements DispatchMessageUseCase, Dis
         if (atIndex <= 0) {
             return recipient;
         }
-        return recipient.substring(0, atIndex) + "+" + index + recipient.substring(atIndex);
+        String localPart = recipient.substring(0, atIndex);
+        String domainPart = recipient.substring(atIndex);
+        String suffix = "+" + index;
+        int maxLocalLength = MAX_RECIPIENT_LENGTH - domainPart.length() - suffix.length();
+        if (maxLocalLength < 1) {
+            return recipient;
+        }
+        String boundedLocal = localPart.length() > maxLocalLength
+                ? localPart.substring(0, maxLocalLength)
+                : localPart;
+        return boundedLocal + suffix + domainPart;
     }
 }

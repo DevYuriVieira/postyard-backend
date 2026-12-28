@@ -196,7 +196,7 @@ class MessageControllerWebTest {
                 .andExpect(jsonPath("$.type").value("urn:postyard:error:idempotency-key-payload-mismatch"))
                 .andExpect(jsonPath("$.idempotencyKey").value("idem-conflict"));
 
-        String oversizedRecipient = "a".repeat(235) + "@example.com";
+        String oversizedRecipient = "a".repeat(245) + "@example.com";
         mockMvc.perform(post("/api/messages/batch")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""

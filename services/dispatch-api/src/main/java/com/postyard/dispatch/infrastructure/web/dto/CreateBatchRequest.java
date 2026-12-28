@@ -9,7 +9,7 @@ import jakarta.validation.constraints.Size;
 public record CreateBatchRequest(
         @NotBlank(message = "recipient is required")
         @Email(message = "recipient must be a valid email address")
-        @Size(max = 245, message = "recipient must not exceed 245 characters")
+        @Size(max = 255, message = "recipient must not exceed 255 characters")
         String recipient,
 
         @NotBlank(message = "subject is required")
