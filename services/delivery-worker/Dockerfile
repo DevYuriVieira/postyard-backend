@@ -10,9 +10,11 @@ RUN mvn -B -q package -DskipTests
 FROM eclipse-temurin:21-jre-alpine AS runtime
 WORKDIR /app
 
-RUN apk upgrade --no-cache && addgroup -S postyard && adduser -S postyard -G postyard
-COPY --from=builder --chown=postyard:postyard /workspace/target/delivery-worker-*.jar /app/app.jar
+RUN apk upgrade --no-cache \
+    && addgroup -g 1001 -S postyard \
+    && adduser -u 1001 -S -G postyard -H -s /sbin/nologin postyard
+COPY --from=builder --chown=1001:1001 /workspace/target/delivery-worker-*.jar /app/app.jar
 
-USER postyard
+USER 1001:1001
 
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-Djava.io.tmpdir=/tmp", "-jar", "/app/app.jar"]

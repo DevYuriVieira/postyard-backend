@@ -28,6 +28,8 @@ services/dispatch-api/src/main/java/com/postyard/dispatch/
       WorkerHeartbeat.java
       QueueMetrics.java
     exception/
+      DuplicateIdempotencyKeyException.java
+      IdempotencyKeyPayloadMismatchException.java
       MessageNotFoundException.java
       InvalidReplayStateException.java
   application/
@@ -67,6 +69,7 @@ services/delivery-worker/src/main/java/com/postyard/worker/
   DeliveryWorkerApplication.java
   domain/
     model/
+      ClaimedJobRecord.java
       DispatchJob.java
       DeliveryOutcome.java
       RetryPolicy.java            # Pure Full-Jitter exponential backoff: random(0, min(cap, base * 2^attempt))
@@ -88,7 +91,7 @@ services/delivery-worker/src/main/java/com/postyard/worker/
       RetryPromotionService.java
       HeartbeatService.java
   infrastructure/
-    messaging/                    # Redis Stream XREADGROUP/XACK/XAUTOCLAIM, ZSET retry, dedupe lock, graceful SIGTERM hook
+    messaging/                    # Redis Stream XREADGROUP/XACK/XPENDING+XCLAIM, ZSET retry, post-SMTP dedupe, graceful SIGTERM hook
     smtp/                         # JavaMailSender adapter -> Mailpit :1025 with deterministic Message-ID
     config/                       # Bean wiring, RedisConfig, Virtual Threads executor
 ```

@@ -131,6 +131,21 @@ class DispatchServicesTest {
     }
 
     @Test
+    void shouldBoundBatchRecipientWithinColumnLengthForMaxLengthAddress() {
+        String maxLengthRecipient = "a".repeat(243) + "@example.com";
+        List<Message> batch = dispatchService.dispatchBatch(
+                new DispatchBatchCommand(maxLengthRecipient, "Chaos", "Body", 10, false, "corr-max")
+        );
+
+        assertThat(batch).hasSize(10);
+        assertThat(batch).allSatisfy(msg -> {
+            assertThat(msg.getRecipient().length()).isLessThanOrEqualTo(255);
+            assertThat(msg.getRecipient()).endsWith("@example.com");
+        });
+        assertThat(batch.get(9).getRecipient()).contains("+10@example.com");
+    }
+
+    @Test
     void shouldCommitAlreadyRelayedOutboxEventsWhenSecondPublishFails() {
         OutboxEvent first = OutboxEvent.pending(UUID.randomUUID(), UUID.randomUUID(), "c1", "{}", NOW);
         OutboxEvent second = OutboxEvent.pending(UUID.randomUUID(), UUID.randomUUID(), "c2", "{}", NOW);
