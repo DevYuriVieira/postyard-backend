@@ -58,7 +58,7 @@ Companion front-end console: **[postyard-frontend](https://github.com/DevYuriVie
 ## Table of Contents
 
 <details open>
-<summary><b>Click to expand / collapse full table of contents (30 sections)</b></summary>
+<summary><b>Click to expand / collapse full table of contents (33 sections)</b></summary>
 
 ### Part I: Origin, Architecture, Domain & Invariants
 - [1. Overview & Cod3r Modernization Reference](#en-1-overview)
@@ -97,6 +97,9 @@ Companion front-end console: **[postyard-frontend](https://github.com/DevYuriVie
 - [28. Operational SRE Runbooks & Production Hardening Audits](#en-28-runbooks)
 - [29. Technical Appendix A — Relational DDL (V1–V2), Indexes & End-to-End cURL Walkthrough](#en-29-appendix-a)
 - [30. Technical Appendix B — Bilateral Stream Contracts, Prometheus Counters, 23-Suite Test Matrix, JVM Tuning & Author](#en-30-appendix-b)
+- [31. Technical Appendix C — Hardened Dockerfiles (`UID 1001`) & 3-Network `compose.yaml` Blueprint](#en-31-appendix-c)
+- [32. Technical Appendix D — Complete 23-Suite Test Catalog & `SIGKILL` Chaos Verification Blueprint](#en-32-appendix-d)
+- [33. Technical Appendix E — SHA-Pinned CI/CD Pipeline, LOC Hygiene Gate & PromQL Alert Rules](#en-33-appendix-e)
 
 </details>
 
@@ -952,6 +955,160 @@ Paired with `read_only: true`, `tmpfs: [/tmp]`, `mem_limit: 512m` (`dispatch-api
 
 ---
 
+<a id="en-31-appendix-c"></a>
+## 31. Technical Appendix C — Hardened Dockerfiles (`UID 1001`) & 3-Network `compose.yaml` Blueprint
+
+### `services/dispatch-api/Dockerfile` & `services/delivery-worker/Dockerfile`
+Both microservices use identical multi-stage Alpine JRE 21 hardening with patched OS packages (`apk upgrade --no-cache`) and numeric non-root identity `1001:1001` (`/sbin/nologin`, `-H`):
+
+```dockerfile
+# services/dispatch-api/Dockerfile (delivery-worker mirrors without EXPOSE 8080)
+FROM maven:3.9.12-eclipse-temurin-21-alpine AS builder
+WORKDIR /workspace
+
+COPY pom.xml .
+RUN mvn -B -q dependency:go-offline
+
+COPY src ./src
+RUN mvn -B -q package -DskipTests
+
+FROM eclipse-temurin:21-jre-alpine AS runtime
+WORKDIR /app
+
+RUN apk upgrade --no-cache \
+    && addgroup -g 1001 -S postyard \
+    && adduser -u 1001 -S -G postyard -H -s /sbin/nologin postyard
+COPY --from=builder --chown=1001:1001 /workspace/target/dispatch-api-*.jar /app/app.jar
+
+USER 1001:1001
+EXPOSE 8080
+
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-Djava.io.tmpdir=/tmp", "-jar", "/app/app.jar"]
+```
+
+### Hardened 3-Network `compose.yaml` Security Excerpt
+
+```yaml
+networks:
+  edge_net:
+    name: postyard_edge_net
+    driver: bridge
+  db_net:
+    driver: bridge
+    internal: true
+  queue_net:
+    driver: bridge
+    internal: true
+
+services:
+  dispatch-api:
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 1.0
+    networks: [edge_net, db_net, queue_net]
+
+  delivery-worker:
+    stop_grace_period: 20s
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    cpus: 0.75
+    networks: [queue_net] # Strictly isolated from db_net and edge_net
+```
+
+---
+
+<a id="en-32-appendix-d"></a>
+## 32. Technical Appendix D — Complete 23-Suite Test Catalog & `SIGKILL` Chaos Verification Blueprint
+
+### Complete 23-Suite Catalog (`56` Surefire Tests)
+
+| # | Service | Test Suite | Layer | Key Invariants Verified |
+|---:|---|---|---|---|
+| 1 | `dispatch-api` | `CleanArchitectureTest` | ArchUnit | `domain` and `application` zero-framework dependency rules (`2` rules) |
+| 2 | `dispatch-api` | `MessageStateMachineTest` | Domain Unit | Monotonic transitions, terminal `SENT` immutability, audit-preserving replay |
+| 3 | `dispatch-api` | `DispatchServicesTest` | Application + Mockito | Single & batch dispatch, `Idempotency-Key` `200`/`422`, concurrent race recovery, partial outbox failure, sliced `500`-row purge, bounded 255-char batch recipient |
+| 4 | `dispatch-api` | `ClusterQueryServiceTest` | Application + Mockito | Aggregation of PostgreSQL status counts, Redis stream lengths, and active worker heartbeats |
+| 5 | `dispatch-api` | `DispatchStreamContractTest` | Contract | Bilateral JSON serialization/deserialization of `DispatchJobPayload` & `DeliveryOutcomeEvent` |
+| 6 | `dispatch-api` | `MessageControllerWebTest` | `@WebMvcTest` | `POST /api/messages`, `/batch`, `GET`, `/replay`, `/workers`, `X-Correlation-ID`, RFC 9457 (`400`, `404`, `409`, `422`) |
+| 7 | `dispatch-api` | `SseEmitterHubTest` | Web Unit | `CONNECTED` handshake, `MESSAGE_*` broadcast, `HEARTBEAT` keepalive, 200-subscriber cap (`503`) |
+| 8 | `dispatch-api` | `OutboxRelaySchedulerTest` | Infra + Mockito | Scheduled relay loop and hourly outbox retention purge delegation |
+| 9 | `dispatch-api` | `RedisOutcomeStreamConsumerTest` | Infra + Mockito | `XREADGROUP`, `XPENDING`/`XCLAIM`, post-commit `XACK`, malformed payload skip, PEL-safe `XGROUP DELCONSUMER` |
+| 10 | `dispatch-api` | `RedisWorkerRegistryAdapterTest` | Infra + Mockito | Non-blocking Redis `SCAN`, heartbeat hash parsing, malformed entry resilience, stream/ZSET stats |
+| 11 | `dispatch-api` | `MessagePersistenceAdapterTest` | Infra + Mockito | JPA mapping, `DuplicateIdempotencyKeyException` translation, `saveDeliveryAttemptIfAbsent` |
+| 12 | `dispatch-api` | `MicrometerDispatchMetricsAdapterTest` | Infra + Mockito | Registration and increments of all `5` custom Micrometer/Prometheus counters |
+| 13 | `dispatch-api` | `DispatchApiIntegrationTest` | **Testcontainers** | Live **PostgreSQL 17 + Redis 7**: Flyway `V1`–`V2`, ACID outbox `SKIP LOCKED`, `XADD`, durable outcome consumption |
+| 14 | `delivery-worker` | `WorkerCleanArchitectureTest` | ArchUnit | `domain`/`application` purity + Database-per-Service zero JPA/JDBC/Web enforcement (`3` rules) |
+| 15 | `delivery-worker` | `RetryPolicyTest` | Domain Unit | Full-Jitter `[0, min(cap, base * 2^attempt)]` bounds and `canRetry` boundary |
+| 16 | `delivery-worker` | `ProcessDispatchJobServiceTest` | Application + Mockito | Post-SMTP dedupe hit (`SENT` re-emission without duplicate SMTP), retry scheduling, DLQ exhaustion |
+| 17 | `delivery-worker` | `WorkerMaintenanceServicesTest` | Application + Mockito | Orphan reclaim dispatch, due retry promotion, and heartbeat lifecycle |
+| 18 | `delivery-worker` | `StreamPayloadContractTest` | Contract | Bilateral JSON wire compatibility with `dispatch-api` stream payloads |
+| 19 | `delivery-worker` | `EmailWorkerLoopTest` | Infra + Mockito | Non-daemon platform loop, bounded `SIGTERM` micro-batch drain, idle `XGROUP DELCONSUMER` |
+| 20 | `delivery-worker` | `RedisJobStreamAdapterTest` | Infra + Mockito | `XREADGROUP`, `XPENDING`/`XCLAIM`, atomic `ZREM` promotion, `MAXLEN ~` trimming, malformed record ack, `DELCONSUMER` |
+| 21 | `delivery-worker` | `WorkerMaintenanceSchedulerTest` | Infra + Mockito | Scheduled orphan reclaim, retry promoter, and heartbeat ticks |
+| 22 | `delivery-worker` | `MailpitSmtpTransportAdapterTest` | Infra + Mockito | Deterministic `Message-ID` override, `X-Correlation-ID` / `X-Postyard-*` headers, `MailException` wrapping |
+| 23 | `delivery-worker` | `DeliveryWorkerIntegrationTest` | **Testcontainers** | Live **Redis 7**: consumer group bootstrap (`MKSTREAM`), `XPENDING`/`XCLAIM` orphan reclaim, atomic `ZREM` retry promotion |
+
+### Chaos Proof Execution Flow (`scripts/verify-chaos.sh`)
+```bash
+# Boots --scale delivery-worker=3 (WORKER_CLAIM_IDLE_MS=5000), dispatches 30 emails,
+# kills one active worker mid-flight (docker kill + docker rm -f), and asserts:
+#   DB SENT == 30/30  &&  DB DLQ == 0  &&  Mailpit inbox == 30/30
+bash scripts/verify-chaos.sh
+```
+
+---
+
+<a id="en-33-appendix-e"></a>
+## 33. Technical Appendix E — SHA-Pinned CI/CD Pipeline, LOC Hygiene Gate & PromQL Alert Rules
+
+### CI/CD Pipeline Stages (`.github/workflows/ci.yml`)
+1. **`hygiene-gate`:** Runs `bash scripts/check-loc.sh` enforcing `<= 500` lines per file across `services/`, `scripts/`, `.github/`, `docs/`, `compose.yaml`, and `compose.override.yaml`.
+2. **`verify-dispatch-api` & `verify-delivery-worker` (parallel):** Java 21 Temurin + Maven cache, running all `56` Surefire tests, `5` ArchUnit rules, Testcontainers (`PostgreSQL 17` + `Redis 7`), and enforced `jacoco:check` (`>= 80%`), uploading JaCoCo HTML/CSV artifacts.
+3. **`container-security` (matrix):** Builds both Alpine JRE 21 OCI images (`UID/GID 1001:1001`) and executes `aquasecurity/trivy-action` pinned by commit SHA (`exit-code: 1`, `severity: CRITICAL,HIGH`).
+4. **`chaos-proof`:** Executes `bash scripts/verify-chaos.sh` on the live 3-worker Docker Compose stack (`30/30` Mailpit zero-loss verification).
+
+### Recommended PromQL Alert Rules (`/actuator/prometheus`)
+
+```yaml
+groups:
+  - name: postyard-backend-alerts
+    rules:
+      - alert: PostyardDeadLetterSpike
+        expr: increase(postyard_delivery_outcomes_total{outcome="DEAD_LETTER"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Dead-letter email deliveries detected in Postyard"
+
+      - alert: PostyardOutboxRelayStalled
+        expr: increase(postyard_messages_dispatched_total[5m]) > 0 and increase(postyard_outbox_relayed_total[5m]) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Messages accepted in PostgreSQL are not relaying to Redis Stream"
+
+      - alert: PostyardHighRetryRate
+        expr: |
+          sum(rate(postyard_delivery_outcomes_total{outcome="RETRY_SCHEDULED"}[5m]))
+          /
+          clamp_min(sum(rate(postyard_delivery_outcomes_total[5m])), 0.001) > 0.25
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Over 25% of email delivery attempts are entering Full-Jitter retry"
+```
+
+---
+
 <a name="-português"></a>
 # 🇧🇷 Português
 
@@ -983,7 +1140,7 @@ Paired with `read_only: true`, `tmpfs: [/tmp]`, `mem_limit: 512m` (`dispatch-api
 ## Índice Geral de Conteúdos
 
 <details open>
-<summary><b>Clique para expandir / recolher o índice completo (30 seções)</b></summary>
+<summary><b>Clique para expandir / recolher o índice completo (33 seções)</b></summary>
 
 ### Parte I: Origem, Arquitetura, Domínio e Invariantes
 - [1. Visão Geral & Referência de Modernização (Cod3r)](#pt-1-overview)
@@ -1022,6 +1179,9 @@ Paired with `read_only: true`, `tmpfs: [/tmp]`, `mem_limit: 512m` (`dispatch-api
 - [28. Cadernos Operacionais (SRE Runbooks) e Auditorias de Hardening](#pt-28-runbooks)
 - [29. Apêndice Técnico A — DDL Relacional (V1–V2), Índices e Fluxo cURL Ponta a Ponta](#pt-29-appendix-a)
 - [30. Apêndice Técnico B — Contratos Stream JSON, Contadores Prometheus, Matriz de 23 Suítes, Tuning JVM e Autor](#pt-30-appendix-b)
+- [31. Apêndice Técnico C — Blueprints de Dockerfiles (`UID 1001`) e `compose.yaml` em 3 Redes](#pt-31-appendix-c)
+- [32. Apêndice Técnico D — Catálogo Completo das 23 Suítes de Teste e Prova de Caos `SIGKILL`](#pt-32-appendix-d)
+- [33. Apêndice Técnico E — Pipeline CI/CD Pinado por SHA, Gate de LOC e Regras de Alerta PromQL](#pt-33-appendix-e)
 
 </details>
 
@@ -1874,3 +2034,157 @@ Combinado com `read_only: true`, `tmpfs: [/tmp]`, `mem_limit: 512m` (`dispatch-a
 **Autor:** Yuri Vieira<br>
 **GitHub:** [https://github.com/DevYuriVieira](https://github.com/DevYuriVieira)<br>
 **Copyright:** © 2026 Yuri Vieira. Todos os Direitos Reservados (proibida cópia, modificação ou redistribuição sem autorização por escrito).
+
+---
+
+<a id="pt-31-appendix-c"></a>
+## 31. Apêndice Técnico C — Blueprints de Dockerfiles (`UID 1001`) e `compose.yaml` em 3 Redes
+
+### `services/dispatch-api/Dockerfile` & `services/delivery-worker/Dockerfile`
+Ambos os microserviços aplicam o mesmo hardening multi-stage Alpine JRE 21 com pacotes atualizados (`apk upgrade --no-cache`) e identidade numérica non-root `1001:1001` (`/sbin/nologin`, `-H`):
+
+```dockerfile
+# services/dispatch-api/Dockerfile (delivery-worker espelha sem EXPOSE 8080)
+FROM maven:3.9.12-eclipse-temurin-21-alpine AS builder
+WORKDIR /workspace
+
+COPY pom.xml .
+RUN mvn -B -q dependency:go-offline
+
+COPY src ./src
+RUN mvn -B -q package -DskipTests
+
+FROM eclipse-temurin:21-jre-alpine AS runtime
+WORKDIR /app
+
+RUN apk upgrade --no-cache \
+    && addgroup -g 1001 -S postyard \
+    && adduser -u 1001 -S -G postyard -H -s /sbin/nologin postyard
+COPY --from=builder --chown=1001:1001 /workspace/target/dispatch-api-*.jar /app/app.jar
+
+USER 1001:1001
+EXPOSE 8080
+
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-Djava.io.tmpdir=/tmp", "-jar", "/app/app.jar"]
+```
+
+### Trecho de Segurança do `compose.yaml` em 3 Redes
+
+```yaml
+networks:
+  edge_net:
+    name: postyard_edge_net
+    driver: bridge
+  db_net:
+    driver: bridge
+    internal: true
+  queue_net:
+    driver: bridge
+    internal: true
+
+services:
+  dispatch-api:
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 1.0
+    networks: [edge_net, db_net, queue_net]
+
+  delivery-worker:
+    stop_grace_period: 20s
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    cpus: 0.75
+    networks: [queue_net] # Isolado estritamente de db_net e edge_net
+```
+
+---
+
+<a id="pt-32-appendix-d"></a>
+## 32. Apêndice Técnico D — Catálogo Completo das 23 Suítes de Teste e Prova de Caos `SIGKILL`
+
+### Catálogo Completo das 23 Suítes (`56` Testes Surefire)
+
+| # | Serviço | Suíte de Teste | Camada | Principais Invariantes Verificados |
+|---:|---|---|---|---|
+| 1 | `dispatch-api` | `CleanArchitectureTest` | ArchUnit | Regras de isolamento zero-framework em `domain` e `application` (`2` regras) |
+| 2 | `dispatch-api` | `MessageStateMachineTest` | Unitário Domínio | Transições monotônicas, imutabilidade terminal de `SENT`, replay preservando auditoria |
+| 3 | `dispatch-api` | `DispatchServicesTest` | Aplicação + Mockito | Envio unitário e batch, `Idempotency-Key` `200`/`422`, corrida concorrente, falha parcial de outbox, expurgo em fatias de `500` linhas, limite seguro de 255 chars no batch |
+| 4 | `dispatch-api` | `ClusterQueryServiceTest` | Aplicação + Mockito | Agregação de contagens PostgreSQL, profundidade dos Redis Streams e heartbeats ativos |
+| 5 | `dispatch-api` | `DispatchStreamContractTest` | Contrato | Serialização/desserialização JSON bilateral de `DispatchJobPayload` e `DeliveryOutcomeEvent` |
+| 6 | `dispatch-api` | `MessageControllerWebTest` | `@WebMvcTest` | `POST /api/messages`, `/batch`, `GET`, `/replay`, `/workers`, `X-Correlation-ID`, RFC 9457 (`400`, `404`, `409`, `422`) |
+| 7 | `dispatch-api` | `SseEmitterHubTest` | Unitário Web | Handshake `CONNECTED`, broadcast `MESSAGE_*`, keepalive `HEARTBEAT`, teto de 200 assinantes (`503`) |
+| 8 | `dispatch-api` | `OutboxRelaySchedulerTest` | Infra + Mockito | Loop agendado do outbox relay e delegação da limpeza horária de retenção |
+| 9 | `dispatch-api` | `RedisOutcomeStreamConsumerTest` | Infra + Mockito | `XREADGROUP`, `XPENDING`/`XCLAIM`, `XACK` pós-commit, descarte de payload malformado, `XGROUP DELCONSUMER` seguro |
+| 10 | `dispatch-api` | `RedisWorkerRegistryAdapterTest` | Infra + Mockito | `SCAN` não bloqueante, parsing de hashes de heartbeat, resiliência a entradas corrompidas e stats de streams/ZSET |
+| 11 | `dispatch-api` | `MessagePersistenceAdapterTest` | Infra + Mockito | Mapeamento JPA, tradução de `DuplicateIdempotencyKeyException` e `saveDeliveryAttemptIfAbsent` |
+| 12 | `dispatch-api` | `MicrometerDispatchMetricsAdapterTest` | Infra + Mockito | Registro e incremento dos `5` contadores customizados Micrometer/Prometheus |
+| 13 | `dispatch-api` | `DispatchApiIntegrationTest` | **Testcontainers** | **PostgreSQL 17 + Redis 7** reais: Flyway `V1`–`V2`, outbox ACID `SKIP LOCKED`, `XADD` e consumo durável de outcomes |
+| 14 | `delivery-worker` | `WorkerCleanArchitectureTest` | ArchUnit | Pureza de `domain`/`application` + Database-per-Service zero JPA/JDBC/Web (`3` regras) |
+| 15 | `delivery-worker` | `RetryPolicyTest` | Unitário Domínio | Limites Full-Jitter `[0, min(cap, base * 2^attempt)]` e fronteira de `canRetry` |
+| 16 | `delivery-worker` | `ProcessDispatchJobServiceTest` | Aplicação + Mockito | Dedupe pós-SMTP (`SENT` reemitido sem duplicar SMTP), agendamento de retry e roteamento DLQ |
+| 17 | `delivery-worker` | `WorkerMaintenanceServicesTest` | Aplicação + Mockito | Orquestração de resgate de órfãos, promoção de retries vencidos e ciclo de heartbeat |
+| 18 | `delivery-worker` | `StreamPayloadContractTest` | Contrato | Compatibilidade JSON bilateral com os payloads emitidos pelo `dispatch-api` |
+| 19 | `delivery-worker` | `EmailWorkerLoopTest` | Infra + Mockito | Loop em platform thread não-daemon, drain de micro-batch no `SIGTERM` e `XGROUP DELCONSUMER` |
+| 20 | `delivery-worker` | `RedisJobStreamAdapterTest` | Infra + Mockito | `XREADGROUP`, `XPENDING`/`XCLAIM`, promoção atômica `ZREM`, `MAXLEN ~`, ack de payload malformado e `DELCONSUMER` |
+| 21 | `delivery-worker` | `WorkerMaintenanceSchedulerTest` | Infra + Mockito | Execução agendada de reclaim de órfãos, promoção de retries e heartbeats |
+| 22 | `delivery-worker` | `MailpitSmtpTransportAdapterTest` | Infra + Mockito | Override de `Message-ID` determinístico, cabeçalhos `X-Correlation-ID` / `X-Postyard-*` e tratamento de `MailException` |
+| 23 | `delivery-worker` | `DeliveryWorkerIntegrationTest` | **Testcontainers** | **Redis 7** real: bootstrap de consumer group (`MKSTREAM`), resgate `XPENDING`/`XCLAIM` e promoção atômica `ZREM` |
+
+### Fluxo da Prova de Caos (`scripts/verify-chaos.sh`)
+```bash
+# Sobe --scale delivery-worker=3 (WORKER_CLAIM_IDLE_MS=5000), dispara 30 e-mails,
+# mata um worker ativo no meio do lote (docker kill + docker rm -f) e valida:
+#   DB SENT == 30/30  &&  DB DLQ == 0  &&  Mailpit inbox == 30/30
+bash scripts/verify-chaos.sh
+```
+
+---
+
+<a id="pt-33-appendix-e"></a>
+## 33. Apêndice Técnico E — Pipeline CI/CD Pinado por SHA, Gate de LOC e Regras de Alerta PromQL
+
+### Estágios do Pipeline CI/CD (`.github/workflows/ci.yml`)
+1. **`hygiene-gate`:** executa `bash scripts/check-loc.sh` impondo `<= 500` linhas por arquivo em `services/`, `scripts/`, `.github/`, `docs/`, `compose.yaml` e `compose.override.yaml`.
+2. **`verify-dispatch-api` e `verify-delivery-worker` (paralelo):** Java 21 Temurin + cache Maven, executando todos os `56` testes Surefire, `5` regras ArchUnit, Testcontainers (`PostgreSQL 17` + `Redis 7`) e gate `jacoco:check` (`>= 80%`), publicando relatórios JaCoCo.
+3. **`container-security` (matriz):** builda ambas as imagens OCI Alpine JRE 21 (`UID/GID 1001:1001`) e executa `aquasecurity/trivy-action` pinada por SHA de commit (`exit-code: 1`, `severity: CRITICAL,HIGH`).
+4. **`chaos-proof`:** executa `bash scripts/verify-chaos.sh` na stack Docker Compose com 3 workers (`30/30` no Mailpit com zero perda).
+
+### Regras de Alerta PromQL Recomendadas (`/actuator/prometheus`)
+
+```yaml
+groups:
+  - name: postyard-backend-alerts
+    rules:
+      - alert: PostyardDeadLetterSpike
+        expr: increase(postyard_delivery_outcomes_total{outcome="DEAD_LETTER"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Dead-letter email deliveries detected in Postyard"
+
+      - alert: PostyardOutboxRelayStalled
+        expr: increase(postyard_messages_dispatched_total[5m]) > 0 and increase(postyard_outbox_relayed_total[5m]) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Messages accepted in PostgreSQL are not relaying to Redis Stream"
+
+      - alert: PostyardHighRetryRate
+        expr: |
+          sum(rate(postyard_delivery_outcomes_total{outcome="RETRY_SCHEDULED"}[5m]))
+          /
+          clamp_min(sum(rate(postyard_delivery_outcomes_total[5m])), 0.001) > 0.25
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Over 25% of email delivery attempts are entering Full-Jitter retry"
+```
