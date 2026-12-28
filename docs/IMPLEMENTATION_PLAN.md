@@ -14,11 +14,11 @@ Target stack: **Java 21**, **Spring Boot 4.2.1**, **Clean Architecture + ArchUni
 ## Phase 2: `services/delivery-worker` Microservice
 - [x] Bootstrap `services/delivery-worker/pom.xml` (`spring-boot-starter-parent` `4.2.1`, Java 21, `data-redis`, `mail`, `archunit-junit5`, `test` — zero JPA/PostgreSQL/Web dependencies, `web-application-type: none`).
 - [x] Implement pure `domain` (`DispatchJob`, `DeliveryOutcome`, `RetryPolicy` with Full-Jitter exponential backoff) and `application` use cases/ports (`ProcessDispatchJobService`, `OrphanReclaimService`, `RetryPromotionService`, `HeartbeatService`).
-- [x] Implement `infrastructure`: Redis Stream `XREADGROUP` / `XACK` consumer loop with graceful `SIGTERM` drain (`@PreDestroy`), `XAUTOCLAIM` orphan reclaimer (`30s` idle), Redis `SET NX EX 300` consumer dedupe guard, `ZSET` retry promoter, `XADD` outcome & DLQ publisher, container `HOSTNAME` heartbeat, JSON MDC logs (`correlationId`), and `JavaMailSender` SMTP adapter with deterministic `Message-ID` targeting Mailpit `:1025`.
+- [x] Implement `infrastructure`: Redis Stream `XREADGROUP` / `XACK` consumer loop with graceful `SIGTERM` drain (`@PreDestroy`) and idle consumer pruning, `XPENDING`/`XCLAIM` orphan reclaimer (`30s` idle), Redis post-SMTP `SET EX 300` dedupe marker with `SENT` re-emission, `ZSET` retry promoter, `XADD` outcome & DLQ publisher, container `HOSTNAME` heartbeat, JSON MDC logs (`correlationId`), and `JavaMailSender` SMTP adapter with deterministic `Message-ID` targeting Mailpit `:1025`.
 - [x] Add multi-stage non-root `services/delivery-worker/Dockerfile` compatible with `read_only: true` + `tmpfs: [/tmp]`.
 
 ## Phase 3: Verification, ArchUnit, Chaos Proof & CI
 - [x] Add **ArchUnit** fitness tests in both services verifying `domain` and `application` have zero framework imports.
 - [x] Write JUnit 5 unit tests (monotonic transitions, Full-Jitter bounds, idempotent replay, consumer dedupe) + JSON contract tests + Testcontainers integration tests (PostgreSQL 17 + Redis 7).
-- [x] Add reproducible chaos verification script (`scripts/verify-chaos.sh`): start `--scale delivery-worker=3`, dispatch 30-email batch, run `docker kill` on one active worker mid-flight, verify `XAUTOCLAIM` recovers every orphan job and 30/30 emails land in Mailpit with zero loss.
+- [x] Add reproducible chaos verification script (`scripts/verify-chaos.sh`): start `--scale delivery-worker=3`, dispatch 30-email batch, run `docker kill` on one active worker mid-flight, verify `XPENDING`/`XCLAIM` recovers every orphan job and 30/30 emails land in Mailpit with zero loss.
 - [x] Add `.github/workflows/ci.yml`: Maven tests + ArchUnit + JaCoCo + automated `<= 500 LOC/file` check + Docker builds + Trivy OCI scans.

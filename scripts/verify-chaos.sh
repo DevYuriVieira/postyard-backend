@@ -76,7 +76,7 @@ echo "[chaos] Dispatching ${BATCH_SIZE}-email batch (X-Correlation-ID: ${CORRELA
 curl -fsS -X POST "${API_URL}/api/messages/batch" \
   -H "Content-Type: application/json" \
   -H "X-Correlation-ID: ${CORRELATION_ID}" \
-  -d "{\"recipient\":\"chaos@postyard.local\",\"subject\":\"Chaos Recovery Proof\",\"body\":\"Verifying XAUTOCLAIM zero-loss delivery\",\"count\":${BATCH_SIZE},\"simulateFailure\":false}" \
+  -d "{\"recipient\":\"chaos@postyard.local\",\"subject\":\"Chaos Recovery Proof\",\"body\":\"Verifying XPENDING/XCLAIM zero-loss delivery\",\"count\":${BATCH_SIZE},\"simulateFailure\":false}" \
   >/dev/null
 
 echo "[chaos] Executing SIGKILL (docker kill + rm) on worker container ${victim_container:0:12} mid-flight..."

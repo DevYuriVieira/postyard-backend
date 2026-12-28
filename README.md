@@ -1,8 +1,10 @@
 # Postyard Backend
 
+[![Postyard Backend CI](https://github.com/DevYuriVieira/postyard-backend/actions/workflows/ci.yml/badge.svg)](https://github.com/DevYuriVieira/postyard-backend/actions/workflows/ci.yml)
+
 > **Production-Grade Event-Driven Microservices Platform for Asynchronous Email Dispatch** built with **Java 21**, **Spring Boot 4.2.1**, **Clean Architecture**, **Transactional Outbox**, **Redis 7 Streams (`XPENDING`/`XCLAIM`)**, **PostgreSQL 17**, **Mailpit**, and **Docker Compose V2** across **3 isolated Docker networks**.
 
-Companion front-end repository: **[postyard-frontend](https://github.com/DevYuriVieira/postyard-frontend)** (Angular 22 100% TypeScript SFCs + Nginx Unprivileged Reverse Proxy).
+Companion front-end repository: **[postyard-frontend](https://github.com/DevYuriVieira/postyard-frontend)** (Angular 22 100% TypeScript SFCs + Hardened Non-Root Alpine 3.24 / Nginx 1.30 Reverse Proxy).
 
 ---
 
@@ -22,7 +24,7 @@ Inspired by the capstone architecture (**Chapter 6: Multi-Container Email Sender
 | Dimension | Original Cod3r Apostila (2017) | Postyard Modernization (2026) |
 | :--- | :--- | :--- |
 | **Architecture** | Python 3.6 scripts (`Bottle` + `worker.py`) | **2 Independent Microservices** (`dispatch-api` + `delivery-worker`) in **Java 21 + Spring Boot 4.2.1 (Clean Architecture + ArchUnit)** |
-| **Front-End & Edge** | Static HTML + `nginx:1.13` | **Angular 22 (100% TS SFCs · Zoneless Signals)** + **`nginx-unprivileged`** (Rate Limit, `X-Correlation-ID`, Zero-Buffer SSE) |
+| **Front-End & Edge** | Static HTML + `nginx:1.13` | **Angular 22 (100% TS SFCs · Zoneless Signals)** + **Hardened Non-Root Alpine 3.24 / Nginx 1.30** (UID `1001`, CSP, Rate Limit, `X-Correlation-ID`, Zero-Buffer SSE) |
 | **Database & Consistency** | `postgres:9.6` + manual `init.sql` | **PostgreSQL 17** owned solely by `dispatch-api` + **Flyway** + **Transactional Outbox (`SKIP LOCKED`)** + optimistic locking (`@Version`) |
 | **Messaging & Reliability** | `redis:3.2` (`RPUSH`/`BLPOP`) + `sleep(15)` | **Redis 7 Streams (`XREADGROUP`/`XACK`/`XPENDING`/`XCLAIM` + `MAXLEN ~`)** + **Full-Jitter Exponential Backoff** + **Post-SMTP Dedupe** + **DLQ Replay** + **Graceful `SIGTERM`** |
 | **Observability & Errors** | Unstructured `print()` | **End-to-End `X-Correlation-ID`**, JSON logs, **RFC 9457 `ProblemDetail`**, `/actuator/prometheus`, live Worker Heartbeats |
@@ -35,7 +37,7 @@ Inspired by the capstone architecture (**Chapter 6: Multi-Container Email Sender
 
 ```mermaid
 flowchart LR
-  User["Browser / Client"] -->|"HTTP :8088"| Nginx["postyard-frontend\n(Angular 22 + nginx-unprivileged)\nRate Limit + X-Correlation-ID + SSE"]
+  User["Browser / Client"] -->|"HTTP :8088"| Nginx["postyard-frontend\n(Angular 22 + Hardened Nginx UID 1001)\nCSP + Rate Limit + X-Correlation-ID + SSE"]
 
   subgraph edge_net["Network: edge_net"]
     Nginx -->|"/api & /api/events"| API["dispatch-api\n(Spring Boot 4.2.1 · Clean Arch)"]
